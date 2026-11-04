@@ -20,7 +20,7 @@ enum TUNIPv6Egress {
         }
     }
 
-    /// Shared by ordinary proxy and TUN runtime configs. Restrict local DNS only.
+    /// Shared by ordinary proxy and TUN runtime configs. Restrict local DNS and direct domain dialing.
     /// Proxy DNS and cached synthetic IPv6 destinations
     /// remain usable through the remote proxy even on an IPv4 physical network.
     static func applying(to source: [String: Any], supportsIPv6: Bool?) -> [String: Any] {
@@ -60,6 +60,23 @@ enum TUNIPv6Egress {
             route["default_domain_resolver"] = resolver
         }
         result["route"] = route
+
+        // The DNS rule and the route's selected outbound are independent. An
+        // unmatched DNS name may use the proxy resolver and still be routed direct.
+        if let servers = dns["servers"] as? [[String: Any]],
+           servers.contains(where: { $0["tag"] as? String == "dns-local" }),
+           var outbounds = source["outbounds"] as? [[String: Any]] {
+            for index in outbounds.indices where outbounds[index]["type"] as? String == "direct" {
+                guard outbounds[index]["domain_strategy"] as? String != "ipv6_only" else { continue }
+                let configured = outbounds[index]["domain_resolver"]
+                var resolver = configured as? [String: Any]
+                    ?? ["server": configured as? String ?? "dns-local"]
+                guard resolver["strategy"] as? String != "ipv6_only" else { continue }
+                resolver["strategy"] = "ipv4_only"
+                outbounds[index]["domain_resolver"] = resolver
+            }
+            result["outbounds"] = outbounds
+        }
         return result
     }
 }

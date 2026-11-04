@@ -12,8 +12,14 @@ extension MainWindowController {
         let storeCopy = store
         let coordinator = runtimeCoordinator
         let profileID = selectedIndex.map { profiles[$0].id }
+        var preparedIPv6Egress: Bool?
         let success = await coordinator.reloadTun(source: configText, services: .init(
-            discover: services.discoverTunNetwork, prepare: services.prepareTunConfig,
+            discover: services.discoverTunNetwork,
+            prepare: { source, network in
+                let prepared = try self.preparedTunConfig(from: source, networkSnapshot: network)
+                preparedIPv6Egress = prepared.supportsIPv6
+                return prepared.text
+            },
             write: { prepared in
                 try TunServiceManager.writeRequestConfig(prepared, store: storeCopy)
                 if !FileManager.default.fileExists(atPath: storeCopy.tunRequestFlagURL.path) {
@@ -23,6 +29,7 @@ extension MainWindowController {
             }, tunEnabled: { [weak self] in self?.isTunEnabled == true }
         )) { self.handleRuntimeLifecycleEvent($0) }
         if success {
+            appliedTunIPv6Egress = preparedIPv6Egress
             coordinator.schedule(after: 3) { [weak self] in
                 guard let self, self.isTunEnabled, self.selectedIndex.map({ self.profiles[$0].id }) == profileID else { return }
                 self.reconcileSelectorSelectionsToConfig()
@@ -100,6 +107,7 @@ extension MainWindowController {
         let log: @Sendable (String) -> Void = { [weak self] text in
             Task { @MainActor [weak self] in self?.appendLog(text) }
         }
+        var preparedIPv6Egress: Bool?
         return .init(
             tunStatus: { try await coordinator.performBlocking(for: request) { TunServiceManager.status(store: storeCopy) } },
             discoverTunNetwork: { [self] source in
@@ -113,8 +121,15 @@ extension MainWindowController {
                     )
                 }
             },
-            prepareTunConfig: { [self] source, network in try preparedTunConfigText(from: source, networkSnapshot: network) },
-            enableTun: { text in try await coordinator.performBlocking(for: request) { try TunServiceManager.enable(store: storeCopy, configText: text) } },
+            prepareTunConfig: { [self] source, network in
+                let prepared = try preparedTunConfig(from: source, networkSnapshot: network)
+                preparedIPv6Egress = prepared.supportsIPv6
+                return prepared.text
+            },
+            enableTun: { [self] text in
+                try await coordinator.performBlocking(for: request) { try TunServiceManager.enable(store: storeCopy, configText: text) }
+                if coordinator.isCurrent(request) { appliedTunIPv6Egress = preparedIPv6Egress }
+            },
             disableTun: { try TunServiceManager.disable(store: storeCopy) },
             waitForTunStop: { _ = TunServiceManager.waitUntilStopped(store: storeCopy, timeout: 8) },
             verifyTunStartup: { [self] in verifyTunStartupAsync() },

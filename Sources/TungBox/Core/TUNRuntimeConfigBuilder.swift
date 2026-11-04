@@ -66,7 +66,7 @@ struct TUNRuntimeConfigBuilder {
         var config = applyTunPhysicalEgressBinding(in: source, interface: interface, diagnostics: &diagnostics)
         config = TUNIPv6Egress.applying(to: config, supportsIPv6: supportsIPv6)
         if supportsIPv6 == false {
-            diagnostics.append("[TUN] 物理出口无可用 IPv6，国内 DNS 临时仅解析 IPv4；保留代理 DNS、FakeIP IPv6 和显式 IPv6-only 设置\n")
+            diagnostics.append("[TUN] 物理出口无可用 IPv6，国内 DNS 和直连域名拨号临时仅使用 IPv4\n")
         }
         return Transformation(config: config, diagnostics: diagnostics)
     }

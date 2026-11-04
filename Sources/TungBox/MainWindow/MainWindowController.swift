@@ -183,6 +183,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var subscriptionTimer: Timer?
     var connectionsRefreshTimer: Timer?
     var tunRequestHeartbeatTimer: Timer?
+    var appliedTunIPv6Egress: Bool?
+    var nextTunIPv6Check: TimeInterval = 0
     var tunHealthCheckID = 0
     var isRefreshingConnections = false
     weak var zeroStateView: NSView?

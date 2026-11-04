@@ -94,7 +94,7 @@ extension MainWindowController {
         TUNRuntimeConfigBuilder.upstreamHosts(in: text)
     }
 
-    func preparedTunConfigText(from configText: String, networkSnapshot: TUNRuntimeConfigBuilder.NetworkSnapshot? = nil) throws -> String {
+    func preparedTunConfig(from configText: String, networkSnapshot: TUNRuntimeConfigBuilder.NetworkSnapshot? = nil) throws -> (text: String, supportsIPv6: Bool?) {
         guard var config = parseConfigObject(from: configText) else {
             throw NSError.user("当前配置不是有效 JSON")
         }
@@ -135,7 +135,7 @@ extension MainWindowController {
         let addresses = networkSnapshot?.resolvedAddressesByHost ?? resolvePublicIPv4Addresses(forHosts: hosts)
         let output = builder.finish(bound.config, resolvedAddresses: addresses)
         output.diagnostics.forEach { appendLog($0) }
-        return try output.text.get()
+        return (try output.text.get(), supportsIPv6)
     }
     func currentTunDevice() -> TUNRuntimeConfigBuilder.Device {
         .init(ipv4Address: TunServiceManager.tunIPv4Address, interfaceName: TunServiceManager.tunInterfaceName)

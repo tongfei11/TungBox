@@ -217,12 +217,13 @@ extension MainWindowController {
 
     func enableTunServiceSafely(configText: String) throws {
         try ensureTunRouteIsSafeToStart()
-        let preparedConfig = try preparedTunConfigText(from: configText)
+        let prepared = try preparedTunConfig(from: configText)
         // Note: the OS system-proxy setting is managed independently by
         // reconcileRuntime() now (system proxy and TUN can be enabled together), so
         // enabling TUN must not force the system proxy off here.
 
-        try TunServiceManager.enable(store: store, configText: preparedConfig)
+        try TunServiceManager.enable(store: store, configText: prepared.text)
+        appliedTunIPv6Egress = prepared.supportsIPv6
         startTunRequestHeartbeat()
         wasTunActiveInThisSession = true
         verifyTunStartupAsync()
@@ -321,6 +322,7 @@ extension MainWindowController {
 
     func startTunRequestHeartbeat() {
         TunServiceManager.refreshRequestHeartbeat(store: store)
+        nextTunIPv6Check = ProcessInfo.processInfo.systemUptime + 60
         tunRequestHeartbeatTimer?.invalidate()
         tunRequestHeartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -328,6 +330,7 @@ extension MainWindowController {
                 switch TunServiceManager.heartbeatAction(isTunEnabled: self.isTunEnabled, store: self.store) {
                 case .refresh:
                     TunServiceManager.refreshRequestHeartbeat(store: self.store)
+                    await self.refreshTunIPv6PolicyIfNeeded()
                 case .recover:
                     self.appendLog("[TUN] 请求文件意外丢失，正在恢复 TUN\n")
                     self.stopTunRequestHeartbeat()
@@ -342,6 +345,23 @@ extension MainWindowController {
     func stopTunRequestHeartbeat() {
         tunRequestHeartbeatTimer?.invalidate()
         tunRequestHeartbeatTimer = nil
+    }
+
+    private func refreshTunIPv6PolicyIfNeeded() async {
+        let now = ProcessInfo.processInfo.systemUptime
+        let coordinator = runtimeCoordinator
+        guard now >= nextTunIPv6Check, isTunEnabled, !coordinator.state.isTransitioning,
+              let request = coordinator.state.request, coordinator.isCurrent(request) else { return }
+        let nextCheck = now + 60
+        nextTunIPv6Check = nextCheck
+        let supportsIPv6 = await Task.detached(priority: .utility) {
+            TunServiceManager.supportsIPv6Egress(on: TunServiceManager.defaultNetworkInterface())
+        }.value
+        guard nextTunIPv6Check == nextCheck,
+              let supportsIPv6, supportsIPv6 != appliedTunIPv6Egress,
+              isTunEnabled, !coordinator.state.isTransitioning, coordinator.isCurrent(request) else { return }
+        appendLog("[TUN] IPv6 出口状态变化，正在更新直连解析策略\n")
+        _ = await reloadTunConfigInPlace(configText: editor.string)
     }
 
     func ensureTunRouteIsSafeToStart() throws {

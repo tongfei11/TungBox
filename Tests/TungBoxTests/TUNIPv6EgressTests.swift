@@ -110,6 +110,8 @@ final class TUNIPv6EgressTests: XCTestCase {
         XCTAssertEqual(dns["strategy"] as? String, "prefer_ipv4")
         let route = try XCTUnwrap(result.config["route"] as? [String: Any])
         XCTAssertEqual(route["default_domain_resolver"] as? [String: String], ["server": "dns-local", "strategy": "ipv4_only"])
+        let direct = try XCTUnwrap((result.config["outbounds"] as? [[String: Any]])?.first { $0["tag"] as? String == "direct" })
+        XCTAssertEqual(direct["domain_resolver"] as? [String: String], ["server": "dns-local", "strategy": "ipv4_only"])
         let inbound = try XCTUnwrap((result.config["inbounds"] as? [[String: Any]])?.first)
         XCTAssertTrue((inbound["address"] as? [String] ?? []).contains(FakeIPRoutingConfig.interfaceIPv6Prefix))
         XCTAssertEqual(try ConfigCodec.render(source), original)
