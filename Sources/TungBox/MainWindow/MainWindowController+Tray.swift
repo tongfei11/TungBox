@@ -300,8 +300,6 @@ extension MainWindowController {
             .paragraphStyle: paragraph,
             .baselineOffset: -4.5
         ])
-        button.toolTip = TungBoxVersion.display
-        return
     }
 
     func formatTraySpeed(_ bytes: Int) -> String {
