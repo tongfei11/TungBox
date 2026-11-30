@@ -24,6 +24,15 @@ final class MD3Dialog: NSView, MD3Themeable {
     private let cancelButton = MD3Button()
     private let confirmButton = MD3Button()
 
+    private(set) var isProcessing = false
+    private(set) var isDismissed = false
+
+    func setProcessing(_ processing: Bool, message: String) {
+        isProcessing = processing
+        confirmButton.isEnabled = !processing
+        messageLabel.stringValue = message
+    }
+
     var onConfirm: (() -> Void)?
     var onCancel: (() -> Void)?
 
@@ -243,6 +252,7 @@ final class MD3Dialog: NSView, MD3Themeable {
     }
 
     @objc private func confirmClicked() {
+        guard !isProcessing, !isDismissed else { return }
         onConfirm?()
     }
 
@@ -256,6 +266,7 @@ final class MD3Dialog: NSView, MD3Themeable {
     }
 
     func dismiss() {
+        isDismissed = true
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.15
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)

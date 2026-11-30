@@ -210,18 +210,45 @@ extension MainWindowController {
                 return
             }
 
-            let subscription = Subscription(
-                id: UUID(),
-                name: name,
-                url: url,
-                profileID: nil,
-                updatedAt: nil
-            )
-            self.subscriptions.append(subscription)
-            self.store.saveSubscriptions(self.subscriptions)
-            self.selectSubscription(at: self.subscriptions.count - 1)
-            self.refreshSubscription(at: self.subscriptions.count - 1)
-            dialog?.dismiss()
+            guard let dialog, !dialog.isProcessing else { return }
+            dialog.setProcessing(true, message: "正在检查订阅和可用节点，请稍候…")
+            nameField?.isEnabled = false
+            urlField?.isEnabled = false
+            DispatchQueue.global(qos: .userInitiated).async { [weak self, weak dialog, weak nameField, weak urlField] in
+                let result = Result { try SubscriptionImporter.prepareAddition(urlString: url, profileName: name) }
+                DispatchQueue.main.async { [weak self, weak dialog, weak nameField, weak urlField] in
+                    guard let self, let dialog, !dialog.isDismissed else { return }
+                    @MainActor func showFailure(_ message: String) {
+                        dialog.setProcessing(false, message: message)
+                        nameField?.isEnabled = true
+                        urlField?.isEnabled = true
+                    }
+                    switch result {
+                    case .failure:
+                        // Keep remote response previews and credentials out of the dialog.
+                        showFailure("未能获取可用节点，请检查订阅地址或稍后重试。")
+                    case .success(let prepared):
+                        let subscription = Subscription(
+                            id: UUID(), name: name, url: url, profileID: nil, updatedAt: nil
+                        )
+                        var validated = subscription
+                        validated.upload = prepared.info.upload
+                        validated.download = prepared.info.download
+                        validated.total = prepared.info.total
+                        validated.expiresAt = prepared.info.expiresAt
+                        // applySubscriptionConfig persists only after all config files are written.
+                        self.subscriptions.append(validated)
+                        guard self.applySubscriptionConfig(prepared.config, for: subscription.id) else {
+                            self.subscriptions.removeAll { $0.id == subscription.id }
+                            showFailure("订阅配置保存失败，请重试。")
+                            return
+                        }
+                        self.appendLog("[订阅] 添加前检查通过，使用「\(prepared.userAgent)」获得 \(prepared.nodeCount) 个可用节点\n")
+                        self.selectSubscription(at: self.subscriptions.count - 1)
+                        dialog.dismiss()
+                    }
+                }
+            }
         }
         
         dialog.onCancel = { [weak dialog] in
@@ -559,16 +586,17 @@ extension MainWindowController {
         if shouldReload { reloadRuntimeAfterSubscriptionRefresh() }
     }
 
+    @discardableResult
     func applySubscriptionConfig(
         _ config: String,
         for subscriptionID: UUID,
         refreshToken: SubscriptionRefreshToken? = nil
-    ) {
-        guard let index = subscriptions.firstIndex(where: { $0.id == subscriptionID }) else { return }
+    ) -> Bool {
+        guard let index = subscriptions.firstIndex(where: { $0.id == subscriptionID }) else { return false }
         if let refreshToken,
            !subscriptionRefreshTracker.isCurrent(refreshToken, currentURL: subscriptions[index].url) {
             appendLog("[订阅] 已丢弃过期刷新结果\n")
-            return
+            return false
         }
         var subscription = subscriptions[index]
         let profileName = "订阅 - \(subscription.name)"
@@ -608,7 +636,7 @@ extension MainWindowController {
             } catch let restoreError { showError(NSError.user("刷新失败且恢复失败：\(restoreError.localizedDescription)")) }
             pendingRuleProjection = nil
             showError(error)
-            return
+            return false
         }
         pendingRuleProjection = nil
         profile.name = profileName
@@ -654,6 +682,7 @@ extension MainWindowController {
                 reloadRuntimeAfterSubscriptionRefresh()
             }
         }
+        return true
     }
 
     func reloadRuntimeAfterSubscriptionRefresh() {
