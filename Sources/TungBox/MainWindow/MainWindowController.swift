@@ -395,7 +395,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         var loadedFromSubscription = false
         if !subscriptions.isEmpty {
             let savedIndex = UserDefaults.standard.object(forKey: "selectedSubscriptionIndex") as? Int ?? 0
-            let targetIndex = subscriptions.indices.contains(savedIndex) ? savedIndex : 0
+            let savedActiveID = UserDefaults.standard.string(forKey: "activeSubscriptionID").flatMap(UUID.init(uuidString:))
+            let activeIndex = savedActiveID.flatMap { id in subscriptions.firstIndex { $0.id == id } }
+            let targetIndex = activeIndex ?? (subscriptions.indices.contains(savedIndex) ? savedIndex : 0)
             selectedSubscriptionIndex = targetIndex
             subscriptionTable.reloadData()
 

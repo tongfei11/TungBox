@@ -32,7 +32,13 @@ extension MainWindowController {
             try? loaded.write(to: url, atomically: true, encoding: .utf8)
         }
         editor.string = loaded
+        if let id = currentSubscription()?.id {
+            UserDefaults.standard.set(id.uuidString, forKey: "activeSubscriptionID")
+        } else {
+            UserDefaults.standard.removeObject(forKey: "activeSubscriptionID")
+        }
         refreshActiveSubscriptionDescription()
+        subscriptionTable.reloadData()
         refreshNodesFromEditor()
         refreshModeFromEditor()
         refreshRulesFromEditor()

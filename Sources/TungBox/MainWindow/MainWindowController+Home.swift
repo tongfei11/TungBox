@@ -973,7 +973,7 @@ extension MainWindowController {
                 let title = sub.name.isEmpty ? "未命名订阅" : sub.name
                 homeProfileSelectorPopup.addItem(withTitle: "\(flag) \(title)")
             }
-            let sel = selectedSubscriptionIndex ?? 0
+            let sel = subscriptions.firstIndex { $0.id == currentSubscription()?.id } ?? 0
             if sel < homeProfileSelectorPopup.numberOfItems {
                 homeProfileSelectorPopup.selectItem(at: sel)
             }
@@ -984,7 +984,7 @@ extension MainWindowController {
         let idx = sender.indexOfSelectedItem
         guard idx >= 0 else { return }
         if subscriptions.indices.contains(idx) {
-            selectSubscription(at: idx)
+            activateSubscription(at: idx)
         } else if profiles.indices.contains(idx) {
             selectProfile(at: idx)
         }

@@ -21,13 +21,13 @@ extension MainWindowController {
             let rightIndex = row * 2 + 1
             
             let leftSub = subscriptions[leftIndex]
-            let leftSelected = (currentSubscription()?.id == leftSub.id)
+            let leftSelected = (selectedSubscriptionIndex == leftIndex)
             
             var rightSub: Subscription? = nil
             var rightSelected = false
             if rightIndex < subscriptions.count {
                 rightSub = subscriptions[rightIndex]
-                rightSelected = (currentSubscription()?.id == rightSub?.id)
+                rightSelected = (selectedSubscriptionIndex == rightIndex)
             }
             
             cell.configure(
@@ -46,7 +46,11 @@ extension MainWindowController {
                 },
                 rightRefresh: { [weak self] in
                     self?.refreshSubscription(at: rightIndex)
-                }
+                },
+                leftActive: currentSubscription()?.id == leftSub.id,
+                rightActive: rightSub != nil && currentSubscription()?.id == rightSub?.id,
+                leftSwitch: { [weak self] in self?.activateSubscription(at: leftIndex) },
+                rightSwitch: { [weak self] in self?.activateSubscription(at: rightIndex) }
             )
             return cell
         } else if tableView == nodeTable {

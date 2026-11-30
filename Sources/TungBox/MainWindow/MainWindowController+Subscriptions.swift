@@ -106,7 +106,7 @@ extension MainWindowController {
         subscriptionTable.delegate = self
         subscriptionTable.dataSource = self
         subscriptionTable.intercellSpacing = NSSize(width: 0, height: 12)
-        subscriptionTable.rowHeight = 200
+        subscriptionTable.rowHeight = 168
         scroll.documentView = subscriptionTable
         subscriptionTable.sizeLastColumnToFit()
 
@@ -386,16 +386,26 @@ extension MainWindowController {
         let target = SubscriptionSelection.index(
             activeID: activeID, subscriptions: subscriptions, profileIDs: Set(profiles.map(\.id))
         )
-        selectSubscription(at: target)
+        activateSubscription(at: target)
         showToast("订阅「\(name)」已删除", style: .info)
     }
 
+    /// Selection only updates the management target; it never changes the active profile.
     func selectSubscription(at index: Int?) {
+        if let index, !subscriptions.indices.contains(index) { return }
+        selectedSubscriptionIndex = index
+        subscriptionNameField.stringValue = index.map { subscriptions[$0].name } ?? ""
+        subscriptionURLField.stringValue = index.map { subscriptions[$0].url } ?? ""
+        subscriptionTable.reloadData()
+    }
+
+    func activateSubscription(at index: Int?) {
         guard let index = index else {
             selectedSubscriptionIndex = nil
             subscriptionNameField.stringValue = ""
             subscriptionURLField.stringValue = ""
             selectedIndex = nil
+            UserDefaults.standard.removeObject(forKey: "activeSubscriptionID")
             editor.string = ""
             refreshNodesFromEditor()
             refreshRulesFromEditor()
