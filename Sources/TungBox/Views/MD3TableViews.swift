@@ -159,6 +159,7 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
     let updatedAtPill = NSView()
     let updatedAtLabel = NSTextField(labelWithString: "")
     let refreshButton = SubscriptionRefreshButton()
+    let switchButton = MD3Button()
 
     let domainStack = NSStackView()
     let linkIconView = NSImageView()
@@ -345,12 +346,23 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         card.addSubview(trafficBox)
         card.addSubview(expireRow)
         card.addSubview(errorLabel)
+        switchButton.title = "切换"
+        switchButton.style = .outlined
+        switchButton.target = self
+        switchButton.action = #selector(switchClicked)
+        switchButton.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(switchButton)
 
         NSLayoutConstraint.activate([
             card.leadingAnchor.constraint(equalTo: leadingAnchor),
             card.trailingAnchor.constraint(equalTo: trailingAnchor),
             card.topAnchor.constraint(equalTo: topAnchor),
             card.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            switchButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            switchButton.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            switchButton.widthAnchor.constraint(equalToConstant: 76),
+            switchButton.heightAnchor.constraint(equalToConstant: 28),
 
             // Top Row
             titleLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
@@ -415,14 +427,19 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
             expireRow.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
             expireRow.topAnchor.constraint(greaterThanOrEqualTo: trafficBox.bottomAnchor, constant: 9),
             expireRow.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
-            expireRow.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -16),
+            expireRow.trailingAnchor.constraint(lessThanOrEqualTo: switchButton.leadingAnchor, constant: -8),
 
             errorLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
             errorLabel.topAnchor.constraint(equalTo: trafficBox.bottomAnchor, constant: 10),
-            errorLabel.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -16)
+            errorLabel.trailingAnchor.constraint(lessThanOrEqualTo: switchButton.leadingAnchor, constant: -8)
         ])
 
         updateColors()
+    }
+
+    @objc private func switchClicked() {
+        guard switchButton.isEnabled else { return }
+        onClick?()
     }
 
     @objc private func refreshClicked() {
@@ -462,6 +479,8 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
     }
 
     func configure(with sub: Subscription, selected: Bool) {
+        switchButton.title = selected ? "使用中" : "切换"
+        switchButton.isEnabled = !selected && sub.profileID != nil
         self.isSelected = selected
 
         titleLabel.stringValue = sub.name

@@ -145,6 +145,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     let nodesModeControl = MD3SegmentedControl()
     let modeStatusLabel = NSTextField(labelWithString: "当前模式：规则")
     let apiStatusLabel = NSTextField(labelWithString: "运行态 API：服务未启动")
+    let activeSubscriptionLabel = NSTextField(labelWithString: "当前生效订阅：无")
     let subscriptionAutoStatusLabel = NSTextField(labelWithString: "订阅自动刷新：每 60 分钟，尚未执行")
     let nodeTestStatusLabel = NSTextField(labelWithString: "节点 URLTest：尚未测试")
     let coreStatusLabel = NSTextField(labelWithString: "sing-box Core：检测中")

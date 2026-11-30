@@ -21,13 +21,13 @@ extension MainWindowController {
             let rightIndex = row * 2 + 1
             
             let leftSub = subscriptions[leftIndex]
-            let leftSelected = (selectedSubscriptionIndex == leftIndex)
+            let leftSelected = (currentSubscription()?.id == leftSub.id)
             
             var rightSub: Subscription? = nil
             var rightSelected = false
             if rightIndex < subscriptions.count {
                 rightSub = subscriptions[rightIndex]
-                rightSelected = (selectedSubscriptionIndex == rightIndex)
+                rightSelected = (currentSubscription()?.id == rightSub?.id)
             }
             
             cell.configure(

@@ -29,7 +29,12 @@ extension MainWindowController {
             subtitle?.textColor = MD3.onSurfaceVariant
         }
 
-        let headerStack = NSStackView(views: [title, subtitle])
+        activeSubscriptionLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        activeSubscriptionLabel.textColor = MD3.primary
+        activeSubscriptionLabel.lineBreakMode = .byTruncatingTail
+        activeSubscriptionLabel.maximumNumberOfLines = 1
+        registerThemeObserver { [weak self] in self?.activeSubscriptionLabel.textColor = MD3.primary }
+        let headerStack = NSStackView(views: [title, subtitle, activeSubscriptionLabel])
         headerStack.orientation = .vertical
         headerStack.alignment = .leading
         headerStack.spacing = 3
@@ -112,6 +117,7 @@ extension MainWindowController {
         NSLayoutConstraint.activate([
             headerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
             headerStack.topAnchor.constraint(equalTo: view.topAnchor, constant: 28),
+            headerStack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
 
             buttons.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             buttons.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
@@ -151,7 +157,12 @@ extension MainWindowController {
         return label
     }
 
+    func refreshActiveSubscriptionDescription() {
+        activeSubscriptionLabel.stringValue = currentSubscription().map { "当前生效订阅：\($0.name)" } ?? "当前生效订阅：无"
+    }
+
     func refreshSubscriptionEmptyState() {
+        refreshActiveSubscriptionDescription()
         zeroStateView?.isHidden = !subscriptions.isEmpty
         subscriptionTable.isHidden = subscriptions.isEmpty
     }
@@ -354,6 +365,7 @@ extension MainWindowController {
 
     @objc func deleteSubscriptionClicked() {
         guard let index = selectedSubscriptionIndex, subscriptions.indices.contains(index) else { return }
+        let activeID = currentSubscription()?.id
         let removed = subscriptions[index]
         subscriptionRefreshTracker.invalidate(subscriptionID: removed.id)
         do {
@@ -370,8 +382,11 @@ extension MainWindowController {
         store.saveCustomRules(customRules)
         let name = subscriptions[index].name
         subscriptions.remove(at: index)
-        selectSubscription(at: nil)
         store.saveSubscriptions(subscriptions)
+        let target = SubscriptionSelection.index(
+            activeID: activeID, subscriptions: subscriptions, profileIDs: Set(profiles.map(\.id))
+        )
+        selectSubscription(at: target)
         showToast("订阅「\(name)」已删除", style: .info)
     }
 
@@ -380,28 +395,36 @@ extension MainWindowController {
             selectedSubscriptionIndex = nil
             subscriptionNameField.stringValue = ""
             subscriptionURLField.stringValue = ""
-            nodes = []
-            nodeTable.reloadData()
+            selectedIndex = nil
+            editor.string = ""
+            refreshNodesFromEditor()
+            refreshRulesFromEditor()
+            if isSystemProxyEnabled || isTunEnabled {
+                isSystemProxyEnabled = false
+                isTunEnabled = false
+                UserDefaults.standard.set(false, forKey: "systemProxyEnabled")
+                UserDefaults.standard.set(false, forKey: "tunEnabled")
+                syncProxyPreferenceControls()
+                reconcileRuntime(reason: "已无生效订阅")
+            }
             subscriptionTable.reloadData()
             refreshSubscriptionEmptyState()
             refreshSubscriptionBadge()
             return
         }
         guard subscriptions.indices.contains(index) else { return }
-        let switchingProfile = subscriptions[index].profileID != currentSubscription()?.profileID
+        guard let profileID = subscriptions[index].profileID,
+              let profileIndex = profiles.firstIndex(where: { $0.id == profileID }) else {
+            showToast("请先刷新订阅，获得可用节点后再切换", style: .warning)
+            return
+        }
+        let switchingProfile = selectedIndex != profileIndex
         selectedSubscriptionIndex = index
         let subscription = subscriptions[index]
         subscriptionNameField.stringValue = subscription.name
         subscriptionURLField.stringValue = subscription.url
 
-        // Load associated profile
-        if let profileID = subscription.profileID,
-           let profileIndex = profiles.firstIndex(where: { $0.id == profileID }) {
-            selectProfile(at: profileIndex)
-        } else {
-            nodes = []
-            nodeTable.reloadData()
-        }
+        selectProfile(at: profileIndex)
         subscriptionTable.reloadData()
         refreshSubscriptionEmptyState()
         refreshSubscriptionBadge()
@@ -698,9 +721,6 @@ extension MainWindowController {
     }
 
     func currentSubscription() -> Subscription? {
-        if let index = selectedSubscriptionIndex, subscriptions.indices.contains(index) {
-            return subscriptions[index]
-        }
         guard let selectedIndex, profiles.indices.contains(selectedIndex) else { return nil }
         let profileID = profiles[selectedIndex].id
         return subscriptions.first { $0.profileID == profileID }

@@ -32,6 +32,7 @@ extension MainWindowController {
             try? loaded.write(to: url, atomically: true, encoding: .utf8)
         }
         editor.string = loaded
+        refreshActiveSubscriptionDescription()
         refreshNodesFromEditor()
         refreshModeFromEditor()
         refreshRulesFromEditor()
