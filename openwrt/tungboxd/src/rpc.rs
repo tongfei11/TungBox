@@ -209,9 +209,22 @@ pub fn dispatch_rpc(
         }
 
         "preview_subscription" => {
-            let raw = if let Some(content) = req.params.get("content").and_then(|v| v.as_str()) {
+            let content_opt = req
+                .params
+                .get("content")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
+            let url_opt = req
+                .params
+                .get("url")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
+
+            let raw = if let Some(content) = content_opt {
                 content.to_string()
-            } else if let Some(url) = req.params.get("url").and_then(|v| v.as_str()) {
+            } else if let Some(url) = url_opt {
                 let proxy = if state.active_config.enabled && state.active_config.core.proxy_first_fetch {
                     Some("http://127.0.0.1:17890")
                 } else {
@@ -222,7 +235,7 @@ pub fn dispatch_rpc(
                     Err(e) => return RpcResponse::err(e),
                 }
             } else {
-                return RpcResponse::err("missing params.content or params.url");
+                return RpcResponse::err("请填写订阅 URL 或粘贴订阅内容");
             };
 
             match preview_import(&raw) {
@@ -250,12 +263,20 @@ pub fn dispatch_rpc(
                 .and_then(|v| v.as_str())
                 .unwrap_or("text")
                 .to_string();
+            let content_opt = req
+                .params
+                .get("content")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty());
             let source_url = req
                 .params
                 .get("url")
                 .and_then(|v| v.as_str())
-                .map(|s| s.to_string());
-            let raw = if let Some(content) = req.params.get("content").and_then(|v| v.as_str()) {
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+
+            let raw = if let Some(content) = content_opt {
                 content.to_string()
             } else if let Some(ref url) = source_url {
                 let proxy = if state.active_config.enabled && state.active_config.core.proxy_first_fetch {
@@ -268,7 +289,7 @@ pub fn dispatch_rpc(
                     Err(e) => return RpcResponse::err(e),
                 }
             } else {
-                return RpcResponse::err("missing params.content or params.url");
+                return RpcResponse::err("请填写订阅 URL 或粘贴订阅内容");
             };
 
             let preview = match preview_import(&raw) {

@@ -486,8 +486,12 @@ pub fn fetch_url_proxy_first(
         let out = Command::new("curl")
             .args([
                 "-fsSL",
+                "--connect-timeout",
+                "4",
                 "--max-time",
-                "20",
+                "10",
+                "-A",
+                "sing-box",
                 "--proxy",
                 proxy,
                 url,
@@ -502,12 +506,21 @@ pub fn fetch_url_proxy_first(
     }
 
     let out = Command::new("curl")
-        .args(["-fsSL", "--max-time", "20", url])
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "6",
+            "--max-time",
+            "12",
+            "-A",
+            "sing-box",
+            url,
+        ])
         .output()
         .map_err(|e| format!("curl execution failed: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("fetch failed: {}", stderr.trim()));
+        return Err(format!("拉取订阅失败: {}", stderr.trim()));
     }
     Ok((String::from_utf8_lossy(&out.stdout).to_string(), false))
 }
