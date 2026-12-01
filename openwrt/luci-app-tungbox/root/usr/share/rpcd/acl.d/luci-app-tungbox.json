@@ -1,0 +1,34 @@
+{
+	"luci-app-tungbox": {
+		"description": "Grant access to TungBox LuCI interface",
+		"read": {
+			"ubus": {
+				"luci.tungbox": [
+					"status",
+					"get_config",
+					"get_task",
+					"list_subscriptions",
+					"preview_subscription",
+					"list_proxies",
+					"list_connections",
+					"list_logs",
+					"core_info"
+				],
+				"luci-rpc": [
+					"getHostHints"
+				]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.tungbox": [
+					"apply_config",
+					"confirm_task",
+					"set_mode",
+					"select_node",
+					"import_subscription"
+				]
+			}
+		}
+	}
+}
