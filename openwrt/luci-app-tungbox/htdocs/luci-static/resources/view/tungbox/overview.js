@@ -108,15 +108,17 @@ return view.extend({
 
 		const nodeSelect = E('select', {
 			class: 'cbi-input-select',
-			disabled: !st.enabled || !(mainGroup.all && mainGroup.all.length),
+			disabled: !(mainGroup.all && mainGroup.all.length),
 			change: function(ev) {
 				api.selectNode('proxy', ev.target.value)
 					.then(() => ui.addNotification(null, E('p', '主策略组节点已切换为 ' + ev.target.value), 'info'))
 					.catch((err) => ui.addNotification(null, E('p', err.message), 'error'));
 			}
-		}, (mainGroup.all || []).map(function(name) {
-			return E('option', { value: name, selected: mainGroup.now === name }, name);
-		}));
+		}, (mainGroup.all && mainGroup.all.length)
+			? mainGroup.all.map(function(name) {
+				return E('option', { value: name, selected: mainGroup.now === name }, name);
+			})
+			: [E('option', { value: '' }, '请先导入订阅')]);
 
 		const probeTable = E('div', { class: 'table' }, [
 			E('div', { class: 'tr' }, [

@@ -106,6 +106,48 @@ pub struct SystemApplier {
     pub run_dir: PathBuf,
 }
 
+impl SystemApplier {
+    fn pid_file(&self) -> PathBuf {
+        self.run_dir.join("sing-box.pid")
+    }
+
+    fn stop_core_process(&self) {
+        let pid_path = self.pid_file();
+        if let Ok(raw) = fs::read_to_string(&pid_path) {
+            if let Ok(pid) = raw.trim().parse::<u32>() {
+                let _ = std::process::Command::new("kill")
+                    .arg(pid.to_string())
+                    .output();
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            let _ = fs::remove_file(&pid_path);
+        }
+    }
+
+    fn start_core_process(&self, binary_path: &str, config_path: &PathBuf) -> Result<(), String> {
+        self.stop_core_process();
+        let log_file = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(self.run_dir.join("sing-box.log"))
+            .map_err(|e| format!("open sing-box log failed: {e}"))?;
+        let log_err = log_file
+            .try_clone()
+            .map_err(|e| format!("clone log handle failed: {e}"))?;
+
+        let child = std::process::Command::new(binary_path)
+            .args(["run", "-c", &config_path.to_string_lossy()])
+            .stdout(std::process::Stdio::from(log_file))
+            .stderr(std::process::Stdio::from(log_err))
+            .spawn()
+            .map_err(|e| format!("failed to spawn sing-box: {e}"))?;
+
+        let _ = fs::write(self.pid_file(), child.id().to_string());
+        Ok(())
+    }
+}
+
 impl RuntimeApplier for SystemApplier {
     fn check_core_config(&self, binary_path: &str, config_json: &Value) -> Result<(), String> {
         let _ = fs::create_dir_all(&self.run_dir);
@@ -131,9 +173,21 @@ impl RuntimeApplier for SystemApplier {
             .map_err(|e| format!("write nftables script failed: {e}"))?;
 
         if cfg.enabled {
+            self.start_core_process(&cfg.core.binary_path, &active_path)?;
+            // Wait briefly for Clash API to come up before applying firewall redirect
+            for _ in 0..16 {
+                if crate::core_mgr::clash_api_health_probe(
+                    &cfg.core.clash_api_addr,
+                    &cfg.core.clash_api_secret,
+                ) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
             crate::nftables::apply_nftables(nft_ruleset)?;
         } else {
             cleanup_nftables_and_routes();
+            self.stop_core_process();
         }
         Ok(())
     }
@@ -147,6 +201,7 @@ impl RuntimeApplier for SystemApplier {
 
     fn teardown_transparent(&self) {
         cleanup_nftables_and_routes();
+        self.stop_core_process();
     }
 }
 

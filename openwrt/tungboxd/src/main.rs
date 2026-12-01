@@ -305,4 +305,88 @@ proxies:
         assert!(!safe.contains("abc123"));
         assert!(!safe.contains("supersecret"));
     }
+
+    #[test]
+    fn singbox_1_13_has_no_legacy_inbound_sniff_fields() {
+        let cfg = AppConfig::default();
+        let sb = generate_singbox_config(&cfg, &[]).unwrap();
+        let tun = &sb["inbounds"][0];
+        assert!(tun.get("sniff").is_none());
+        assert!(tun.get("sniff_override_destination").is_none());
+        let rules = sb["route"]["rules"].as_array().unwrap();
+        assert!(rules.iter().any(|r| r.get("action") == Some(&json!("sniff"))));
+    }
+
+    #[test]
+    fn first_subscription_auto_selects_offline_nodes_and_device_edit_saves_when_stopped() {
+        let (data_dir, run_dir) = temp_dirs("sub-and-dev");
+        let applier = DryRunApplier::default();
+        let mut st = DaemonState::load(data_dir, run_dir).unwrap();
+
+        let yaml = "proxies:\n  - name: JP-01\n    type: shadowsocks\n    server: 1.1.1.1\n    port: 443\n    cipher: aes-128-gcm\n    password: pass\n";
+        let imp = dispatch_rpc(
+            RpcRequest {
+                method: "import_subscription".to_string(),
+                params: json!({ "name": "Demo", "source_type": "text", "content": yaml, "url": "" }),
+                role: "write".to_string(),
+            },
+            &mut st,
+            &applier,
+        );
+        assert!(imp.ok, "import failed: {:?}", imp.error);
+        let imp_data = imp.data.unwrap();
+        assert_eq!(imp_data["auto_selected"], true);
+        let sub_id = imp_data["subscription"]["id"].as_str().unwrap().to_string();
+
+        // Even with enabled == false, list_proxies returns nodes from active subscription
+        let proxies = dispatch_rpc(
+            RpcRequest {
+                method: "list_proxies".to_string(),
+                params: json!({}),
+                role: "read".to_string(),
+            },
+            &mut st,
+            &applier,
+        );
+        assert!(proxies.ok);
+        let p_data = proxies.data.unwrap();
+        assert_eq!(p_data["proxies"]["proxy"]["now"], "JP-01");
+
+        // Editing device policy while service is stopped commits immediately (no confirmation hang)
+        let mut next = st.active_config.clone();
+        next.devices.push(DeviceRule {
+            mac: "aa:bb:cc:dd:ee:ff".to_string(),
+            name: "MacBook".to_string(),
+            ipv4: Some("192.168.1.50".to_string()),
+            ipv6: None,
+            policy: DevicePolicy::ForceProxy,
+            outbound_group: None,
+        });
+        let tx = st.apply_candidate(next, 1, None, &applier).unwrap();
+        assert_eq!(tx.status, TaskStatus::Succeeded);
+        assert_eq!(st.active_config.devices.len(), 1);
+
+        // Update and delete subscription
+        let upd = dispatch_rpc(
+            RpcRequest {
+                method: "update_subscription".to_string(),
+                params: json!({ "id": sub_id, "name": "DemoRenamed", "url": "" }),
+                role: "write".to_string(),
+            },
+            &mut st,
+            &applier,
+        );
+        assert!(upd.ok);
+        let del = dispatch_rpc(
+            RpcRequest {
+                method: "delete_subscription".to_string(),
+                params: json!({ "id": sub_id }),
+                role: "write".to_string(),
+            },
+            &mut st,
+            &applier,
+        );
+        assert!(del.ok);
+        assert!(st.active_config.active_subscription.is_none());
+    }
 }

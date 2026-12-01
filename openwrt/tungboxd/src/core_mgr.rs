@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CoreInfo {
@@ -175,6 +175,24 @@ pub fn clash_api_get_json(addr: &str, secret: &str, path: &str) -> Result<Value,
         return Err(format!("Clash API GET {path} failed ({status}): {resp}"));
     }
     serde_json::from_str(&resp).map_err(|e| format!("parse Clash API JSON failed: {e}"))
+}
+
+pub fn clash_api_node_delay(addr: &str, secret: &str, node: &str) -> Option<u64> {
+    let path = format!(
+        "/proxies/{}/delay?timeout=3000&url=https%3A%2F%2Fwww.gstatic.com%2Fgenerate_204",
+        percent_encode_segment(node)
+    );
+    let val = clash_api_get_json(addr, secret, &path).ok()?;
+    val.get("delay").and_then(|v| v.as_u64())
+}
+
+/// TCP handshake delay probe used when transparent proxy Core is stopped,
+/// so the Nodes page can still inspect and benchmark nodes offline.
+pub fn measure_tcp_delay(server: &str, port: u16, timeout_ms: u64) -> Option<u64> {
+    let addr = format!("{server}:{port}").to_socket_addrs().ok()?.next()?;
+    let start = Instant::now();
+    TcpStream::connect_timeout(&addr, Duration::from_millis(timeout_ms)).ok()?;
+    Some(start.elapsed().as_millis().max(1) as u64)
 }
 
 /// Redact secrets, Bearer tokens, and query tokens before exposing logs to LuCI.

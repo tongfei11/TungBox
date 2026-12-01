@@ -13,7 +13,11 @@ const callSelectNode = rpc.declare({ object: 'luci.tungbox', method: 'select_nod
 const callListSubs = rpc.declare({ object: 'luci.tungbox', method: 'list_subscriptions' });
 const callPreviewSub = rpc.declare({ object: 'luci.tungbox', method: 'preview_subscription', params: ['content', 'url'] });
 const callImportSub = rpc.declare({ object: 'luci.tungbox', method: 'import_subscription', params: ['name', 'source_type', 'content', 'url'] });
+const callUpdateSub = rpc.declare({ object: 'luci.tungbox', method: 'update_subscription', params: ['id', 'name', 'url'] });
+const callRefreshSub = rpc.declare({ object: 'luci.tungbox', method: 'refresh_subscription', params: ['id'] });
+const callDeleteSub = rpc.declare({ object: 'luci.tungbox', method: 'delete_subscription', params: ['id'] });
 const callListProxies = rpc.declare({ object: 'luci.tungbox', method: 'list_proxies' });
+const callTestNodes = rpc.declare({ object: 'luci.tungbox', method: 'test_nodes', params: ['node'] });
 const callListConnections = rpc.declare({ object: 'luci.tungbox', method: 'list_connections', params: ['offset', 'limit'] });
 const callListLogs = rpc.declare({ object: 'luci.tungbox', method: 'list_logs', params: ['limit'] });
 const callCoreInfo = rpc.declare({ object: 'luci.tungbox', method: 'core_info' });
@@ -43,15 +47,16 @@ return baseclass.extend({
 	previewSubscription: (content, url) => callPreviewSub(content || '', url || '').then(unwrap),
 	importSubscription: (name, sourceType, content, url) =>
 		callImportSub(name, sourceType, content || '', url || '').then(unwrap),
+	updateSubscription: (id, name, url) => callUpdateSub(id, name || '', url || '').then(unwrap),
+	refreshSubscription: (id) => callRefreshSub(id).then(unwrap),
+	deleteSubscription: (id) => callDeleteSub(id).then(unwrap),
 	listProxies: () => callListProxies().then(unwrap),
+	testNodes: (node) => callTestNodes(node || '').then(unwrap),
 	listConnections: (offset, limit) => callListConnections(offset || 0, limit || 50).then(unwrap),
 	listLogs: (limit) => callListLogs(limit || 100).then(unwrap),
 	coreInfo: () => callCoreInfo().then(unwrap),
 	hostHints: () => callHostHints().catch(() => ({})),
 
-	/**
-	 * Show timed confirmation modal when a network/DNS change enters awaiting_confirm.
-	 */
 	showConfirmModal: function(task, onDone) {
 		const self = this;
 		const deadline = task.confirm_deadline || (Math.floor(Date.now() / 1000) + 90);

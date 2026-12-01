@@ -570,6 +570,32 @@ pub fn list_subscriptions(data_dir: &Path) -> Vec<SubscriptionMeta> {
     items
 }
 
+pub fn load_subscription_meta(data_dir: &Path, sub_id: &str) -> Result<SubscriptionMeta, String> {
+    let path = subscription_dir(data_dir, sub_id).join("meta.json");
+    let raw = fs::read_to_string(&path)
+        .map_err(|e| format!("read subscription meta '{sub_id}' failed: {e}"))?;
+    serde_json::from_str(&raw).map_err(|e| format!("parse meta failed: {e}"))
+}
+
+pub fn save_subscription_meta(data_dir: &Path, meta: &SubscriptionMeta) -> Result<(), String> {
+    let dir = subscription_dir(data_dir, &meta.id);
+    fs::create_dir_all(&dir).map_err(|e| format!("create subscription dir failed: {e}"))?;
+    let meta_json =
+        serde_json::to_string_pretty(meta).map_err(|e| format!("serialize meta failed: {e}"))?;
+    let meta_tmp = dir.join("meta.json.tmp");
+    fs::write(&meta_tmp, meta_json).map_err(|e| format!("write meta failed: {e}"))?;
+    fs::rename(&meta_tmp, dir.join("meta.json")).map_err(|e| format!("commit meta failed: {e}"))?;
+    Ok(())
+}
+
+pub fn delete_subscription(data_dir: &Path, sub_id: &str) -> Result<(), String> {
+    let dir = subscription_dir(data_dir, sub_id);
+    if !dir.exists() {
+        return Err(format!("subscription '{sub_id}' not found"));
+    }
+    fs::remove_dir_all(&dir).map_err(|e| format!("delete subscription failed: {e}"))
+}
+
 pub fn load_subscription_outbounds(data_dir: &Path, sub_id: &str) -> Result<Vec<Value>, String> {
     let path = subscription_dir(data_dir, sub_id).join("outbounds.json");
     let raw = fs::read_to_string(&path)

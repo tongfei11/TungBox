@@ -19,7 +19,7 @@ function forward(method, params, role) {
 
 	let raw = '';
 	while (true) {
-		const chunk = sock.recv(8192);
+		const chunk = sock.recv(65536);
 		if (!chunk || length(chunk) === 0)
 			break;
 		raw += chunk;
@@ -42,6 +42,7 @@ const methods = {
 	list_subscriptions:   { call: () => forward('list_subscriptions', {}, 'read') },
 	preview_subscription: { args: { content: 'string', url: 'string' }, call: (req) => forward('preview_subscription', req.args, 'read') },
 	list_proxies:         { call: () => forward('list_proxies', {}, 'read') },
+	test_nodes:           { args: { node: 'string' }, call: (req) => forward('test_nodes', req.args, 'read') },
 	list_connections:     { args: { offset: 0, limit: 50 }, call: (req) => forward('list_connections', req.args, 'read') },
 	list_logs:            { args: { limit: 100 }, call: (req) => forward('list_logs', req.args, 'read') },
 	core_info:            { call: () => forward('core_info', {}, 'read') },
@@ -50,7 +51,10 @@ const methods = {
 	confirm_task:         { args: { task_id: 'string' }, call: (req) => forward('confirm_task', req.args, 'write') },
 	set_mode:             { args: { mode: 'string' }, call: (req) => forward('set_mode', req.args, 'write') },
 	select_node:          { args: { group: 'string', node: 'string' }, call: (req) => forward('select_node', req.args, 'write') },
-	import_subscription:  { args: { name: 'string', source_type: 'string', content: 'string', url: 'string' }, call: (req) => forward('import_subscription', req.args, 'write') }
+	import_subscription:  { args: { name: 'string', source_type: 'string', content: 'string', url: 'string' }, call: (req) => forward('import_subscription', req.args, 'write') },
+	update_subscription:  { args: { id: 'string', name: 'string', url: 'string' }, call: (req) => forward('update_subscription', req.args, 'write') },
+	refresh_subscription: { args: { id: 'string' }, call: (req) => forward('refresh_subscription', req.args, 'write') },
+	delete_subscription:  { args: { id: 'string' }, call: (req) => forward('delete_subscription', req.args, 'write') }
 };
 
 return { 'luci.tungbox': methods };

@@ -432,7 +432,12 @@ impl AppConfig {
 
     /// True if changing from `old` to `self` can interrupt management/DNS connectivity
     /// and therefore requires timed LuCI confirmation before permanent commit.
+    /// When transparent proxy is disabled both before and after, edits do not mutate
+    /// live router networking and can be saved immediately without confirmation.
     pub fn requires_timed_confirmation(&self, old: &Self) -> bool {
+        if !self.enabled && !old.enabled {
+            return false;
+        }
         self.enabled != old.enabled
             || self.dns_mode != old.dns_mode
             || self.dns != old.dns

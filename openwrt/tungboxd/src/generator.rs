@@ -20,9 +20,9 @@ pub fn generate_singbox_config(
     // 1. Inbounds
     let mut inbounds: Vec<Value> = Vec::new();
 
-    // Transparent proxy TUN inbound
+    // Transparent proxy TUN inbound (sing-box 1.13+: sniffing moved to route rule actions)
     let use_auto_redirect = cfg.transparent_route_mode == TransparentRouteMode::AutoRedirect;
-    let mut tun_inbound = json!({
+    let tun_inbound = json!({
         "type": "tun",
         "tag": "tun-in",
         "interface_name": cfg.tun.interface_name,
@@ -35,10 +35,6 @@ pub fn generate_singbox_config(
         "endpoint_independent_nat": cfg.tun.endpoint_independent_nat,
         "route_exclude_address": cfg.tun.route_exclude,
     });
-    if let Some(obj) = tun_inbound.as_object_mut() {
-        obj.insert("sniff".to_string(), json!(true));
-        obj.insert("sniff_override_destination".to_string(), json!(cfg.dns_mode == DnsMode::RedirHost));
-    }
     inbounds.push(tun_inbound);
 
     // Local DNS inbound for nftables-redirected managed devices
@@ -173,8 +169,9 @@ pub fn generate_singbox_config(
         "independent_cache": true,
     });
 
-    // 4. Route rules
+    // 4. Route rules (sing-box 1.13+ rule actions for sniff & DNS hijack)
     let mut route_rules: Vec<Value> = vec![
+        json!({ "action": "sniff" }),
         json!({ "inbound": "dns-in", "action": "hijack-dns" }),
         json!({ "protocol": "dns", "action": "hijack-dns" }),
     ];
