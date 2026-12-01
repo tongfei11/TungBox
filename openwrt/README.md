@@ -19,6 +19,17 @@ cargo test
 ./openwrt/scripts/build-rust.sh x86_64
 ```
 
+## macOS 本地 OpenWrt 25.12 ARM64 虚拟机一键联调
+
+```bash
+# 1. 启动本地 OpenWrt 25.12 ARM64 主路由 VM（Apple Silicon 自动启用 HVF 加速）
+#    LuCI: http://127.0.0.1:8080  |  SSH: ssh -p 2222 root@127.0.0.1
+./openwrt/scripts/run-vm.sh
+
+# 2. 在另一个终端一键交叉编译并部署 tungboxd + LuCI 到 VM
+./openwrt/scripts/deploy-vm.sh
+```
+
 ## OpenWrt 25.12 主路由 VM 验收前置检查
 
 1. 在目标 OpenWrt 25.12 VM 上检查官方源 `sing-box` 版本与编译能力：
