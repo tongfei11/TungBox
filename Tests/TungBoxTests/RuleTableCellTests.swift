@@ -93,4 +93,106 @@ final class RuleTableCellTests: XCTestCase {
             XCTAssertEqual(mark.textColor, enabled ? MD3.primary : MD3.onSurfaceVariant)
         }
     }
+
+    @MainActor
+    func testCollapsibleRuleSetRowShowsChevronAndReusesCells() throws {
+        let collapsed = RuleInfo(
+            customRuleID: nil, enabled: true, id: "1", type: "RULE-SET",
+            value: "geosite-cn", strategy: "DIRECT", count: "0",
+            note: "已缓存 · 点击展开", isSection: false,
+            ruleSetCacheTag: "geosite-cn", ruleSetExpansionKey: "规则集:geosite-cn", isRuleSetExpanded: false
+        )
+        let expanded = RuleInfo(
+            customRuleID: nil, enabled: true, id: "1", type: "RULE-SET",
+            value: "geosite-cn", strategy: "DIRECT", count: "0",
+            note: "已展开（10 条）· 点击收起", isSection: false,
+            ruleSetCacheTag: "geosite-cn", ruleSetExpansionKey: "规则集:geosite-cn", isRuleSetExpanded: true
+        )
+
+        let collapsedCell = RuleTableCell.make(for: collapsed, columnID: "enabled")
+        let collapsedIcon = try XCTUnwrap(collapsedCell.subviews.first as? NSImageView)
+        XCTAssertEqual(collapsedIcon.toolTip, "点击展开规则集内容")
+
+        let expandedCell = RuleTableCell.make(for: expanded, columnID: "enabled")
+        let expandedIcon = try XCTUnwrap(expandedCell.subviews.first as? NSImageView)
+        XCTAssertEqual(expandedIcon.toolTip, "点击收起规则集内容")
+
+        let tableView = NSTableView(frame: NSRect(x: 0, y: 0, width: 640, height: 220))
+        for col in RuleTableLayout.columns {
+            tableView.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier(col.id)))
+        }
+        let dataSource = ReusableRuleTableStub(rows: [collapsed])
+        tableView.dataSource = dataSource
+        tableView.delegate = dataSource
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 220),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = tableView
+        tableView.reloadData()
+        tableView.layoutSubtreeIfNeeded()
+
+        let firstValueCell = try XCTUnwrap(tableView.view(atColumn: 3, row: 0, makeIfNecessary: false))
+        let firstLabel = try XCTUnwrap(firstValueCell.subviews.first as? NSTextField)
+        XCTAssertEqual(firstLabel.stringValue, "geosite-cn")
+
+        // Moving the row out returns its cell view to AppKit's reuse queue for subsequent rows.
+        dataSource.rows = []
+        tableView.removeRows(at: IndexSet(integer: 0), withAnimation: [])
+        dataSource.rows = [
+            RuleInfo(customRuleID: nil, enabled: true, id: "2", type: "DOMAIN",
+                     value: "reused.example", strategy: "Proxy", count: "0", note: "测试", isSection: false)
+        ]
+        tableView.insertRows(at: IndexSet(integer: 0), withAnimation: [])
+        tableView.layoutSubtreeIfNeeded()
+
+        let reusedValueCell = try XCTUnwrap(tableView.view(atColumn: 3, row: 0, makeIfNecessary: false))
+        XCTAssertTrue(reusedValueCell === firstValueCell, "Cell view should be recycled via RuleTableCell.dequeueOrMake")
+        let reusedLabel = try XCTUnwrap(reusedValueCell.subviews.first as? NSTextField)
+        XCTAssertEqual(reusedLabel.stringValue, "reused.example")
+    }
+
+    @MainActor
+    func testBundledDockIconHelperRespectsBundlePolicyAndDownsamples() throws {
+        XCTAssertFalse(AppResources.shouldOverrideApplicationIcon(
+            bundleURL: URL(fileURLWithPath: "/Applications/TungBox.app"),
+            infoDictionary: ["CFBundleIconName": "AppIcon"]
+        ))
+        XCTAssertFalse(AppResources.shouldOverrideApplicationIcon(
+            bundleURL: URL(fileURLWithPath: "/Applications/TungBox.app"),
+            infoDictionary: ["CFBundleIconFile": "AppIcon"]
+        ))
+        XCTAssertTrue(AppResources.shouldOverrideApplicationIcon(
+            bundleURL: URL(fileURLWithPath: "/tmp/TungBox"),
+            infoDictionary: [:]
+        ))
+
+        let logoURL = try XCTUnwrap(AppResources.url(forResource: "logo", withExtension: "png", subdirectory: "Tray"))
+        let image = try XCTUnwrap(AppResources.dockIconImage(from: logoURL))
+        XCTAssertEqual(image.size, NSSize(width: 128, height: 128))
+        let cgImage = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+        XCTAssertLessThanOrEqual(cgImage.width, 256)
+        XCTAssertLessThanOrEqual(cgImage.height, 256)
+    }
+}
+
+@MainActor
+private final class ReusableRuleTableStub: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    var rows: [RuleInfo]
+
+    init(rows: [RuleInfo]) {
+        self.rows = rows
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        rows.count
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard rows.indices.contains(row), let columnID = tableColumn?.identifier.rawValue else { return nil }
+        return RuleTableCell.dequeueOrMake(in: tableView, for: rows[row], columnID: columnID)
+    }
 }

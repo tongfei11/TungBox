@@ -14,6 +14,26 @@ enum ConfigInspection {
         var ruleSetApplyStatus: String = ""
         var cachedRuleSetEntries: [String: [RuleSetEntry]] = [:]
         var downloadingRuleSets: Set<String> = []
+        var availableRuleSetTags: Set<String> = []
+        var ruleSetEntryCounts: [String: Int] = [:]
+        var expandedRuleSetKeys: Set<String>? = nil
+        var maxExpandedEntriesPerRuleSet: Int? = nil
+    }
+
+    private static let ruleSetFieldTypes: [(type: String, key: String)] = [
+        ("DOMAIN", "domain"),
+        ("DOMAIN-SUFFIX", "domain_suffix"),
+        ("DOMAIN-KEYWORD", "domain_keyword"),
+        ("DOMAIN-REGEX", "domain_regex"),
+        ("IP-CIDR", "ip_cidr"),
+        ("SRC-IP", "source_ip_cidr"),
+        ("PROCESS-NAME", "process_name")
+    ]
+
+    private static func extractRuleSetTags(from value: Any?) -> [String] {
+        if let tags = value as? [String] { return tags }
+        if let tag = value as? String { return [tag] }
+        return []
     }
 
     /// 只读取会展开的引用，保留首次出现顺序；action 规则不展开。
@@ -23,11 +43,39 @@ enum ConfigInspection {
         let routeRules = (route["rules"] as? [[String: Any]] ?? []).filter { !($0["action"] is String) }
         let dnsRules = dns["rules"] as? [[String: Any]] ?? []
         var seen = Set<String>()
-        return (routeRules + dnsRules).flatMap { rule -> [String] in
-            if let tags = rule["rule_set"] as? [String] { return tags }
-            if let tag = rule["rule_set"] as? String { return [tag] }
-            return []
-        }.filter { seen.insert($0).inserted }
+        return (routeRules + dnsRules).flatMap { extractRuleSetTags(from: $0["rule_set"]) }
+            .filter { seen.insert($0).inserted }
+    }
+
+    /// 提取带目标出站与所属分组的去重规则集引用，用于按需检索缓存内容。
+    static func ruleSetReferences(in config: [String: Any]) -> [(tag: String, strategy: String, notePrefix: String)] {
+        let route = config["route"] as? [String: Any] ?? [:]
+        let dns = config["dns"] as? [String: Any] ?? [:]
+        let routeRules = (route["rules"] as? [[String: Any]] ?? []).filter { !($0["action"] is String) }
+        let dnsRules = dns["rules"] as? [[String: Any]] ?? []
+
+        var references: [(tag: String, strategy: String, notePrefix: String)] = []
+        var seen = Set<String>()
+
+        func appendReference(tag: String, strategy: String, notePrefix: String) {
+            let key = "\(notePrefix)\u{0}\(tag)\u{0}\(strategy)"
+            guard seen.insert(key).inserted else { return }
+            references.append((tag: tag, strategy: strategy, notePrefix: notePrefix))
+        }
+
+        for rule in routeRules {
+            let strategy = displayStrategy((rule["outbound"] as? String) ?? (rule["server"] as? String) ?? "")
+            for tag in extractRuleSetTags(from: rule["rule_set"]) {
+                appendReference(tag: tag, strategy: strategy, notePrefix: "规则集")
+            }
+        }
+        for rule in dnsRules {
+            let server = (rule["server"] as? String) ?? "未设置"
+            for tag in extractRuleSetTags(from: rule["rule_set"]) {
+                appendReference(tag: tag, strategy: server, notePrefix: "DNS")
+            }
+        }
+        return references
     }
 
     static func parseNodes(from text: String) -> [NodeInfo] {
@@ -333,6 +381,7 @@ enum ConfigInspection {
 
         let route = config["route"] as? [String: Any] ?? [:]
         let rules = route["rules"] as? [[String: Any]] ?? []
+        var ruleSetOccurrences: [String: Int] = [:]
         rows.append(sectionRule("当前配置规则"))
         for rule in rules {
             if currentCustomRules.contains(where: { customRuleMatches($0, rule) }) {
@@ -351,7 +400,14 @@ enum ConfigInspection {
                 append("MODE", modeDisplayName(clashMode), strategy, "模式规则")
             }
             if let ruleSet = rule["rule_set"] {
-                appendExpandedRuleSetRows(ruleSet, strategy: strategy, rows: &rows, nextID: &nextID, context: context)
+                appendExpandedRuleSetRows(
+                    ruleSet,
+                    strategy: strategy,
+                    rows: &rows,
+                    nextID: &nextID,
+                    context: context,
+                    occurrences: &ruleSetOccurrences
+                )
             }
             if let cidr = rule["ip_cidr"] {
                 append("IP-CIDR", compactDescription(cidr), strategy, "IP 段")
@@ -402,7 +458,15 @@ enum ConfigInspection {
                     append("DNS-MODE", modeDisplayName(clashMode), server, "DNS 模式规则")
                 }
                 if let ruleSet = rule["rule_set"] {
-                    appendExpandedRuleSetRows(ruleSet, strategy: server, rows: &rows, nextID: &nextID, context: context, notePrefix: "DNS")
+                    appendExpandedRuleSetRows(
+                        ruleSet,
+                        strategy: server,
+                        rows: &rows,
+                        nextID: &nextID,
+                        context: context,
+                        notePrefix: "DNS",
+                        occurrences: &ruleSetOccurrences
+                    )
                 }
             }
             if let final = dns["final"] as? String {
@@ -423,19 +487,103 @@ enum ConfigInspection {
         rows: inout [RuleInfo],
         nextID: inout Int,
         context: RuleContext,
-        notePrefix: String = "规则集"
+        notePrefix: String = "规则集",
+        occurrences: inout [String: Int]
     ) {
-        let tags: [String]
-        if let values = ruleSetValue as? [String] {
-            tags = values
-        } else if let value = ruleSetValue as? String {
-            tags = [value]
-        } else {
-            tags = []
-        }
-
+        let tags = extractRuleSetTags(from: ruleSetValue)
         for tag in tags {
+            let baseKey = "\(notePrefix):\(tag)"
+            let occurrence = occurrences[baseKey, default: 0]
+            occurrences[baseKey] = occurrence + 1
+            let expansionKey = occurrence == 0 ? baseKey : "\(baseKey)#\(occurrence)"
+
             let entries = context.cachedRuleSetEntries[tag] ?? []
+            if let expandedKeys = context.expandedRuleSetKeys {
+                let hasCache = context.availableRuleSetTags.contains(tag) || !entries.isEmpty
+                if !expandedKeys.contains(expansionKey) {
+                    let note: String
+                    if context.downloadingRuleSets.contains(tag) {
+                        note = "下载中"
+                    } else if hasCache {
+                        if let total = context.ruleSetEntryCounts[tag] ?? (!entries.isEmpty ? entries.count : nil) {
+                            note = "已缓存（\(total) 条）· 点击展开"
+                        } else {
+                            note = "已缓存 · 点击展开"
+                        }
+                    } else {
+                        note = "等待下载"
+                    }
+                    rows.append(RuleInfo(
+                        customRuleID: nil,
+                        enabled: true,
+                        id: "\(nextID)",
+                        type: "RULE-SET",
+                        value: tag,
+                        strategy: strategy,
+                        count: "0",
+                        note: note,
+                        isSection: false,
+                        ruleSetCacheTag: hasCache ? tag : nil,
+                        ruleSetExpansionKey: hasCache ? expansionKey : nil,
+                        isRuleSetExpanded: false
+                    ))
+                    nextID += 1
+                    continue
+                }
+
+                let totalCount = context.ruleSetEntryCounts[tag] ?? entries.count
+                let headerNote = entries.isEmpty
+                    ? (context.downloadingRuleSets.contains(tag) ? "下载中" : "加载中…")
+                    : "已展开（\(totalCount) 条）· 点击收起"
+                rows.append(RuleInfo(
+                    customRuleID: nil,
+                    enabled: true,
+                    id: "\(nextID)",
+                    type: "RULE-SET",
+                    value: tag,
+                    strategy: strategy,
+                    count: "0",
+                    note: headerNote,
+                    isSection: false,
+                    ruleSetCacheTag: tag,
+                    ruleSetExpansionKey: expansionKey,
+                    isRuleSetExpanded: true
+                ))
+                nextID += 1
+
+                let limit = max(0, context.maxExpandedEntriesPerRuleSet ?? entries.count)
+                let visibleEntries = entries.prefix(limit)
+                for entry in visibleEntries {
+                    rows.append(RuleInfo(
+                        customRuleID: nil,
+                        enabled: true,
+                        id: "\(nextID)",
+                        type: entry.type,
+                        value: entry.value,
+                        strategy: strategy,
+                        count: "0",
+                        note: tag,
+                        isSection: false
+                    ))
+                    nextID += 1
+                }
+                if !entries.isEmpty, totalCount > visibleEntries.count {
+                    rows.append(RuleInfo(
+                        customRuleID: nil,
+                        enabled: false,
+                        id: "\(nextID)",
+                        type: "INFO",
+                        value: "还有 \(totalCount - visibleEntries.count) 条未展开",
+                        strategy: strategy,
+                        count: "0",
+                        note: "请使用上方搜索框检索全部规则",
+                        isSection: false
+                    ))
+                    nextID += 1
+                }
+                continue
+            }
+
             if entries.isEmpty {
                 rows.append(RuleInfo(
                     customRuleID: nil,
@@ -469,13 +617,22 @@ enum ConfigInspection {
         }
     }
 
-    private static func appendRuleSetValues(type: String, key: String, from rule: [String: Any], to entries: inout [RuleSetEntry]) {
-        if let values = rule[key] as? [String] {
-            for value in values {
-                entries.append(RuleSetEntry(type: type, value: value))
+    private static func visitRuleSetEntries(in data: Data, visitor: (_ type: String, _ value: String) -> Bool) {
+        autoreleasepool {
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rules = object["rules"] as? [[String: Any]] else { return }
+
+            for rule in rules {
+                for (type, key) in ruleSetFieldTypes {
+                    if let values = rule[key] as? [String] {
+                        for value in values {
+                            if !visitor(type, value) { return }
+                        }
+                    } else if let value = rule[key] as? String {
+                        if !visitor(type, value) { return }
+                    }
+                }
             }
-        } else if let value = rule[key] as? String {
-            entries.append(RuleSetEntry(type: type, value: value))
         }
     }
 
@@ -513,19 +670,54 @@ enum ConfigInspection {
     }
 
     static func ruleSetEntries(from data: Data) -> [RuleSetEntry] {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let rules = object["rules"] as? [[String: Any]] else { return [] }
-
         var entries: [RuleSetEntry] = []
-        for rule in rules {
-            appendRuleSetValues(type: "DOMAIN", key: "domain", from: rule, to: &entries)
-            appendRuleSetValues(type: "DOMAIN-SUFFIX", key: "domain_suffix", from: rule, to: &entries)
-            appendRuleSetValues(type: "DOMAIN-KEYWORD", key: "domain_keyword", from: rule, to: &entries)
-            appendRuleSetValues(type: "DOMAIN-REGEX", key: "domain_regex", from: rule, to: &entries)
-            appendRuleSetValues(type: "IP-CIDR", key: "ip_cidr", from: rule, to: &entries)
-            appendRuleSetValues(type: "SRC-IP", key: "source_ip_cidr", from: rule, to: &entries)
-            appendRuleSetValues(type: "PROCESS-NAME", key: "process_name", from: rule, to: &entries)
+        visitRuleSetEntries(in: data) { type, value in
+            entries.append(RuleSetEntry(type: type, value: value))
+            return true
         }
         return entries
+    }
+
+    /// Reads at most `limit` preview entries while still computing the exact total entry count.
+    static func previewRuleSetEntries(from data: Data, limit: Int) -> (entries: [RuleSetEntry], totalCount: Int) {
+        let cap = max(0, limit)
+        var entries: [RuleSetEntry] = []
+        entries.reserveCapacity(min(cap, 64))
+        var totalCount = 0
+        visitRuleSetEntries(in: data) { type, value in
+            totalCount += 1
+            if entries.count < cap {
+                entries.append(RuleSetEntry(type: type, value: value))
+            }
+            return true
+        }
+        return (entries, totalCount)
+    }
+
+    /// Searches a decompiled rule-set JSON on demand without retaining all parsed entries in memory.
+    static func searchRuleSetEntries(
+        from data: Data,
+        tag: String,
+        strategy: String,
+        query: String,
+        limit: Int
+    ) -> (matches: [RuleSetEntry], truncated: Bool) {
+        let normalized = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized.isEmpty else { return ([], false) }
+        let cap = max(0, limit)
+        var matches: [RuleSetEntry] = []
+        var truncated = false
+        visitRuleSetEntries(in: data) { type, value in
+            guard RuleSearch.matches(type: type, value: value, strategy: strategy, note: tag, isSection: false, query: normalized) else {
+                return true
+            }
+            if matches.count < cap {
+                matches.append(RuleSetEntry(type: type, value: value))
+                return true
+            }
+            truncated = true
+            return false
+        }
+        return (matches, truncated)
     }
 }

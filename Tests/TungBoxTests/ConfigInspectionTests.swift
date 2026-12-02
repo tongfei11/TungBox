@@ -352,4 +352,95 @@ final class ConfigInspectionTests: XCTestCase {
         """#)
         XCTAssertEqual(ConfigInspection.referencedRuleSetTags(in: config), ["b", "a", "c", "dns"])
     }
+
+    func testCollapsibleRuleSetsStayCompactByDefaultAndTruncateLargeExpansion() throws {
+        let config = try object(#"""
+        {"route":{"rules":[{"rule_set":["geo-a","geo-missing"],"outbound":"direct"}]},
+         "dns":{"rules":[{"rule_set":"geo-a","server":"local"}]}}
+        """#)
+
+        let collapsed = ConfigInspection.ruleRows(
+            in: config,
+            context: .init(
+                availableRuleSetTags: ["geo-a"],
+                ruleSetEntryCounts: ["geo-a": 1500],
+                expandedRuleSetKeys: [],
+                maxExpandedEntriesPerRuleSet: 2
+            )
+        )
+        let ruleSetRows = collapsed.filter { $0.type == "RULE-SET" }
+        XCTAssertEqual(ruleSetRows.map(\.value), ["geo-a", "geo-missing", "geo-a"])
+        XCTAssertEqual(ruleSetRows.map(\.isRuleSetExpanded), [false, false, false])
+        XCTAssertEqual(ruleSetRows.map(\.ruleSetExpansionKey), ["规则集:geo-a", nil, "DNS:geo-a"])
+        XCTAssertEqual(ruleSetRows[0].note, "已缓存（1500 条）· 点击展开")
+        XCTAssertEqual(ruleSetRows[1].note, "等待下载")
+        XCTAssertEqual(ruleSetRows[2].note, "已缓存（1500 条）· 点击展开")
+
+        let entries = (1...5).map { RuleSetEntry(type: "DOMAIN", value: "d\($0).test") }
+        let expanded = ConfigInspection.ruleRows(
+            in: config,
+            context: .init(
+                cachedRuleSetEntries: ["geo-a": entries],
+                availableRuleSetTags: ["geo-a"],
+                ruleSetEntryCounts: ["geo-a": 12],
+                expandedRuleSetKeys: ["规则集:geo-a"],
+                maxExpandedEntriesPerRuleSet: 2
+            )
+        )
+        let expandedHeader = try XCTUnwrap(expanded.first { $0.ruleSetExpansionKey == "规则集:geo-a" })
+        XCTAssertTrue(expandedHeader.isRuleSetExpanded)
+        XCTAssertEqual(expandedHeader.note, "已展开（12 条）· 点击收起")
+        XCTAssertEqual(expanded.filter { $0.type == "DOMAIN" }.map(\.value), ["d1.test", "d2.test"])
+        let truncationRow = try XCTUnwrap(expanded.first { $0.type == "INFO" })
+        XCTAssertEqual(truncationRow.value, "还有 10 条未展开")
+        XCTAssertEqual(truncationRow.note, "请使用上方搜索框检索全部规则")
+        let dnsRow = try XCTUnwrap(expanded.first { $0.ruleSetExpansionKey == "DNS:geo-a" })
+        XCTAssertFalse(dnsRow.isRuleSetExpanded)
+    }
+
+    func testPreviewAndSearchRuleSetEntriesRespectLimitsAndCounts() throws {
+        let json = #"""
+        {"rules":[
+          {"domain":["alpha.test","match-one.test","match-two.test"],
+           "domain_suffix":["suffix.test","match-three.test"],
+           "ip_cidr":["192.0.2.0/24"]}
+        ]}
+        """#
+        let data = Data(json.utf8)
+
+        let preview = ConfigInspection.previewRuleSetEntries(from: data, limit: 2)
+        XCTAssertEqual(preview.totalCount, 6)
+        XCTAssertEqual(preview.entries, [
+            RuleSetEntry(type: "DOMAIN", value: "alpha.test"),
+            RuleSetEntry(type: "DOMAIN", value: "match-one.test")
+        ])
+
+        let limitedSearch = ConfigInspection.searchRuleSetEntries(
+            from: data, tag: "geosite-cn", strategy: "DIRECT", query: "match", limit: 2
+        )
+        XCTAssertTrue(limitedSearch.truncated)
+        XCTAssertEqual(limitedSearch.matches, [
+            RuleSetEntry(type: "DOMAIN", value: "match-one.test"),
+            RuleSetEntry(type: "DOMAIN", value: "match-two.test")
+        ])
+
+        let exactSearch = ConfigInspection.searchRuleSetEntries(
+            from: data, tag: "geosite-cn", strategy: "DIRECT", query: "192.0.2", limit: 5
+        )
+        XCTAssertFalse(exactSearch.truncated)
+        XCTAssertEqual(exactSearch.matches, [RuleSetEntry(type: "IP-CIDR", value: "192.0.2.0/24")])
+
+        let config = try object(#"""
+        {"route":{"rules":[{"action":"route","rule_set":"skip"},{"rule_set":["a","a"],"outbound":"direct"}]},
+         "dns":{"rules":[{"rule_set":"a","server":"local"}]}}
+        """#)
+        let refs = ConfigInspection.ruleSetReferences(in: config)
+        XCTAssertEqual(refs.count, 2)
+        XCTAssertEqual(refs[0].tag, "a")
+        XCTAssertEqual(refs[0].strategy, "DIRECT")
+        XCTAssertEqual(refs[0].notePrefix, "规则集")
+        XCTAssertEqual(refs[1].tag, "a")
+        XCTAssertEqual(refs[1].strategy, "local")
+        XCTAssertEqual(refs[1].notePrefix, "DNS")
+    }
 }

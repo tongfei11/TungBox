@@ -270,9 +270,9 @@ final class MD3LatencyChip: NSView, MD3Themeable {
             label.textColor = MD3.onPrimaryContainer
         } else if val == "失败" {
             let dark = MD3.isDark
-            layer?.backgroundColor = dark ? NSColor(calibratedRed: 0.35, green: 0.05, blue: 0.05, alpha: 1).cgColor : NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.85, alpha: 1).cgColor
+            layer?.backgroundColor = dark ? NSColor(srgbRed: 0.35, green: 0.05, blue: 0.05, alpha: 1).cgColor : NSColor(srgbRed: 0.95, green: 0.85, blue: 0.85, alpha: 1).cgColor
             layer?.borderWidth = 0
-            label.textColor = dark ? NSColor(calibratedRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(calibratedRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
+            label.textColor = dark ? NSColor(srgbRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(srgbRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
         } else {
             let cleanVal = val.replacingOccurrences(of: " ms", with: "")
             if let ms = Int(cleanVal) {
@@ -282,14 +282,14 @@ final class MD3LatencyChip: NSView, MD3Themeable {
                     label.textColor = MD3.onSuccessContainer
                 } else if ms < 800 {
                     let dark = MD3.isDark
-                    layer?.backgroundColor = dark ? NSColor(calibratedRed: 0.35, green: 0.25, blue: 0.05, alpha: 1).cgColor : NSColor(calibratedRed: 0.99, green: 0.93, blue: 0.80, alpha: 1).cgColor
+                    layer?.backgroundColor = dark ? NSColor(srgbRed: 0.35, green: 0.25, blue: 0.05, alpha: 1).cgColor : NSColor(srgbRed: 0.99, green: 0.93, blue: 0.80, alpha: 1).cgColor
                     layer?.borderWidth = 0
-                    label.textColor = dark ? NSColor(calibratedRed: 0.99, green: 0.80, blue: 0.40, alpha: 1) : NSColor(calibratedRed: 0.60, green: 0.40, blue: 0.00, alpha: 1)
+                    label.textColor = dark ? NSColor(srgbRed: 0.99, green: 0.80, blue: 0.40, alpha: 1) : NSColor(srgbRed: 0.60, green: 0.40, blue: 0.00, alpha: 1)
                 } else {
                     let dark = MD3.isDark
-                    layer?.backgroundColor = dark ? NSColor(calibratedRed: 0.35, green: 0.05, blue: 0.05, alpha: 1).cgColor : NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.85, alpha: 1).cgColor
+                    layer?.backgroundColor = dark ? NSColor(srgbRed: 0.35, green: 0.05, blue: 0.05, alpha: 1).cgColor : NSColor(srgbRed: 0.95, green: 0.85, blue: 0.85, alpha: 1).cgColor
                     layer?.borderWidth = 0
-                    label.textColor = dark ? NSColor(calibratedRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(calibratedRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
+                    label.textColor = dark ? NSColor(srgbRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(srgbRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
                 }
             } else {
                 layer?.backgroundColor = MD3.surfaceContainer.cgColor

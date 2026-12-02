@@ -128,4 +128,49 @@ final class CoreAppSessionTests: XCTestCase {
         XCTAssertEqual(SHA256.hash(data: try Data(contentsOf: URL(fileURLWithPath: core))), sourceHash)
         XCTAssertEqual(SHA256.hash(data: try Data(contentsOf: CoreAppBundle.url(in: cache).appendingPathComponent("Contents/MacOS/sing-box"))), sourceHash)
     }
+
+    func testCoreLogLineBufferReleasesStorageAcrossLargeStream() {
+        var buffer = CoreLogLineBuffer()
+        var emitted = ""
+        let sampleLine = "2026-12-01 09:00:00 INFO [123456 1ms] inbound/mixed: connection to api.example.com:443\n"
+        let lineBytes = Array(sampleLine.utf8)
+        var rawStream: [UInt8] = []
+        rawStream.reserveCapacity(lineBytes.count * 65_000)
+        for _ in 0..<65_000 {
+            rawStream.append(contentsOf: lineBytes)
+        }
+        XCTAssertGreaterThan(rawStream.count, 5 * 1024 * 1024)
+
+        // Feed irregular chunks that repeatedly cut mid-line.
+        let chunkSizes = [73, 511, 4093, 16381, 31]
+        var offset = 0
+        var chunkIndex = 0
+        while offset < rawStream.count {
+            let step = min(chunkSizes[chunkIndex % chunkSizes.count], rawStream.count - offset)
+            buffer.append(rawStream[offset..<(offset + step)]) { emitted.append($0) }
+            offset += step
+            chunkIndex += 1
+        }
+        buffer.flush { emitted.append($0) }
+
+        XCTAssertEqual(emitted, String(decoding: rawStream, as: UTF8.self))
+        XCTAssertEqual(buffer.count, 0)
+        XCTAssertLessThanOrEqual(buffer.capacity, CoreLogLineBuffer.retainedCapacityLimit)
+
+        // Large burst ending cleanly on a newline must also drop oversized backing capacity.
+        let oversizedLine = [UInt8](repeating: UInt8(ascii: "a"), count: 100_000) + [0x0a]
+        var singleEmit = ""
+        buffer.append(oversizedLine[...]) { singleEmit.append($0) }
+        XCTAssertEqual(singleEmit.utf8.count, oversizedLine.count)
+        XCTAssertEqual(buffer.count, 0)
+        XCTAssertLessThanOrEqual(buffer.capacity, CoreLogLineBuffer.retainedCapacityLimit)
+
+        // Unterminated chunk exceeding 200 KB flushes eagerly and resets storage.
+        let longWithoutNewline = [UInt8](repeating: UInt8(ascii: "x"), count: CoreLogLineBuffer.maximumBufferedBytes + 512)
+        var forcedEmit = ""
+        buffer.append(longWithoutNewline[...]) { forcedEmit.append($0) }
+        XCTAssertEqual(forcedEmit.utf8.count, longWithoutNewline.count)
+        XCTAssertEqual(buffer.count, 0)
+        XCTAssertLessThanOrEqual(buffer.capacity, CoreLogLineBuffer.retainedCapacityLimit)
+    }
 }

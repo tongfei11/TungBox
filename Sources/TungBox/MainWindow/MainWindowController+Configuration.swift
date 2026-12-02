@@ -9,7 +9,6 @@ extension MainWindowController {
             return
         }
         selectedIndex = index
-        table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         let url = store.configURL(for: profiles[index])
         let rawConfig = (try? String(contentsOf: url)) ?? ""
         var loaded = normalizeLatencyTestURLs(inConfigText: rawConfig) ?? rawConfig
@@ -38,11 +37,12 @@ extension MainWindowController {
             UserDefaults.standard.removeObject(forKey: "activeSubscriptionID")
         }
         refreshActiveSubscriptionDescription()
-        subscriptionTable.reloadData()
+        if loadedTabIndices.contains(3) {
+            subscriptionTable.reloadData()
+        }
         refreshNodesFromEditor()
         refreshModeFromEditor()
         refreshRulesFromEditor()
-        selectCurrentNodeInTable()
     }
 
     @discardableResult
@@ -69,7 +69,6 @@ extension MainWindowController {
         store.saveProfiles(profiles)
         // Saving the profile does not change the watched rule-set files. Keep the
         // last observed revision; subscription changes reset it in the watcher.
-        table.reloadData()
         refreshNodesFromEditor()
         refreshRulesFromEditor()
         return url

@@ -433,7 +433,7 @@ final class MD3StatusBadgeView: NSView, MD3Themeable {
         let isRunning = stringValue.contains("运行正常")
         if isRunning {
             layer?.backgroundColor = MD3.successContainer.cgColor
-            let dotColor = MD3.isDark ? MD3.success : NSColor(calibratedRed: 0.02, green: 0.50, blue: 0.21, alpha: 1.0)
+            let dotColor = MD3.isDark ? MD3.success : NSColor(srgbRed: 0.02, green: 0.50, blue: 0.21, alpha: 1.0)
             dotView.layer?.backgroundColor = dotColor.cgColor
             textLabel.textColor = MD3.onSuccessContainer
         } else {
@@ -1025,11 +1025,11 @@ final class MD3NodeTileView: NSView, MD3Themeable {
             return (MD3.successContainer, MD3.onSuccessContainer)
         } else if ms < 750 {
             let bg = MD3.isDark 
-                ? NSColor(calibratedRed: 0.35, green: 0.26, blue: 0.08, alpha: 0.6) 
-                : NSColor(calibratedRed: 0.98, green: 0.92, blue: 0.78, alpha: 0.9)
+                ? NSColor(srgbRed: 0.35, green: 0.26, blue: 0.08, alpha: 0.6) 
+                : NSColor(srgbRed: 0.98, green: 0.92, blue: 0.78, alpha: 0.9)
             let text = MD3.isDark 
-                ? NSColor(calibratedRed: 0.96, green: 0.78, blue: 0.35, alpha: 1.0) 
-                : NSColor(calibratedRed: 0.68, green: 0.44, blue: 0.05, alpha: 1.0)
+                ? NSColor(srgbRed: 0.96, green: 0.78, blue: 0.35, alpha: 1.0) 
+                : NSColor(srgbRed: 0.68, green: 0.44, blue: 0.05, alpha: 1.0)
             return (bg, text)
         } else {
             return (MD3.errorContainer, MD3.onErrorContainer)

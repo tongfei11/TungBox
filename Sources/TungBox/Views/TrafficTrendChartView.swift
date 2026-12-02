@@ -76,7 +76,7 @@ final class TrafficTrendChartView: NSView, MD3Themeable {
         // Draw Curves
         let maxVal = max(data.maxMB, 1.0)
         let primaryColor = MD3.primary
-        let downloadColor = NSColor(calibratedRed: 0.22, green: 0.74, blue: 0.97, alpha: 1.0) // Sky Blue
+        let downloadColor = NSColor(srgbRed: 0.22, green: 0.74, blue: 0.97, alpha: 1.0) // Sky Blue
 
         drawSpline(points: data.downloadValuesMB, maxVal: maxVal, chartRect: CGRect(x: paddingLeft, y: paddingBottom, width: chartWidth, height: chartHeight), color: downloadColor, in: ctx)
         drawSpline(points: data.uploadValuesMB, maxVal: maxVal, chartRect: CGRect(x: paddingLeft, y: paddingBottom, width: chartWidth, height: chartHeight), color: primaryColor, in: ctx)
@@ -111,7 +111,7 @@ final class TrafficTrendChartView: NSView, MD3Themeable {
         ctx.addPath(fillPath)
         ctx.clip()
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = MD3.sRGBColorSpace
         let colors = [color.withAlphaComponent(0.35).cgColor, color.withAlphaComponent(0.0).cgColor] as CFArray
         let locations: [CGFloat] = [0.0, 1.0]
         if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: locations) {

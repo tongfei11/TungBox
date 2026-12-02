@@ -43,11 +43,17 @@ final class PageViewport: NSView {
     private var contentHeight: NSLayoutConstraint?
 
     func install(_ content: NSView) {
+        if let contentWidth, let contentHeight {
+            NSLayoutConstraint.deactivate([contentWidth, contentHeight])
+        }
+        subviews.forEach { $0.removeFromSuperview() }
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
-        contentWidth = content.widthAnchor.constraint(equalToConstant: bounds.width)
-        contentHeight = content.heightAnchor.constraint(equalToConstant: bounds.height)
-        NSLayoutConstraint.activate([contentWidth!, contentHeight!])
+        let widthConstraint = content.widthAnchor.constraint(equalToConstant: bounds.width)
+        let heightConstraint = content.heightAnchor.constraint(equalToConstant: bounds.height)
+        contentWidth = widthConstraint
+        contentHeight = heightConstraint
+        NSLayoutConstraint.activate([widthConstraint, heightConstraint])
         needsLayout = true
     }
 
@@ -63,11 +69,39 @@ final class PageViewport: NSView {
 
 final class ConsoleTabView: NSTabView {
     override func addTabViewItem(_ tabViewItem: NSTabViewItem) {
-        if let page = tabViewItem.view {
+        if !(tabViewItem.view is PageViewport) {
             let viewport = PageViewport()
-            viewport.install(page)
+            if let page = tabViewItem.view {
+                viewport.install(page)
+            }
             tabViewItem.view = viewport
         }
         super.addTabViewItem(tabViewItem)
+    }
+
+    /// Creates a tab backed by an empty `PageViewport` placeholder so AppKit's
+    /// default `NSTabViewItem` `NSView` is not eagerly wrapped before lazy load.
+    func addDeferredTabViewItem(identifier: Any, label: String) {
+        let item = NSTabViewItem(identifier: identifier)
+        item.label = label
+        item.view = PageViewport()
+        super.addTabViewItem(item)
+    }
+
+    func installPage(_ page: NSView, at index: Int) {
+        guard index >= 0, index < numberOfTabViewItems else { return }
+        let item = tabViewItem(at: index)
+        if let viewport = item.view as? PageViewport {
+            viewport.install(page)
+        } else {
+            let viewport = PageViewport()
+            viewport.install(page)
+            item.view = viewport
+        }
+    }
+
+    func hasInstalledPage(at index: Int) -> Bool {
+        guard index >= 0, index < numberOfTabViewItems else { return false }
+        return (tabViewItem(at: index).view as? PageViewport)?.subviews.isEmpty == false
     }
 }

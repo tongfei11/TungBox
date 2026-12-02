@@ -246,8 +246,8 @@ final class MD3Button: NSButton, MD3Themeable {
             bg = NSColor.clear
             textCol = MD3.primary
         case .destructive:
-            bg = isDark ? NSColor(calibratedRed: 0.35, green: 0.05, blue: 0.05, alpha: 1) : NSColor(calibratedRed: 0.95, green: 0.85, blue: 0.85, alpha: 1)
-            textCol = isDark ? NSColor(calibratedRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(calibratedRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
+            bg = isDark ? NSColor(srgbRed: 0.35, green: 0.05, blue: 0.05, alpha: 1) : NSColor(srgbRed: 0.95, green: 0.85, blue: 0.85, alpha: 1)
+            textCol = isDark ? NSColor(srgbRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(srgbRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
             if !isDark {
                 borderCol = textCol
                 borderWidth = 1.0

@@ -231,10 +231,14 @@ extension MainWindowController {
 
     func trayIcon() -> NSImage? {
         let name = isTrayPresentationActive ? "on" : "off"
+        if let cached = trayIconCache[name] {
+            return cached
+        }
         guard let url = AppResources.url(forResource: name, withExtension: "png", subdirectory: "Tray"),
               let image = NSImage(contentsOf: url) else { return nil }
         image.size = NSSize(width: 20, height: 20)
         image.isTemplate = true
+        trayIconCache[name] = image
         return image
     }
 

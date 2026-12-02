@@ -2,9 +2,10 @@ import AppKit
 import Foundation
 
 extension MainWindowController {
+    nonisolated static let ruleSetPreviewLimit = 500
+    nonisolated static let ruleSetSearchMatchLimit = 500
     
     func makeRulesView() -> NSView {
-        startRuleSetWatching()
         let view = NSView()
         view.wantsLayer = true
         view.layer?.backgroundColor = MD3.background.cgColor
@@ -106,6 +107,7 @@ extension MainWindowController {
         rulesTable.menu = ruleContextMenu()
         rulesTable.target = self
         rulesTable.action = #selector(rulesTableClicked(_:))
+        rulesTable.doubleAction = #selector(rulesTableDoubleClicked(_:))
         rulesTable.registerForDraggedTypes([.string])
         rulesTable.draggingDestinationFeedbackStyle = .gap
         for column in RuleTableLayout.columns {
@@ -192,6 +194,8 @@ extension MainWindowController {
             add("在访达中显示", #selector(revealInvalidRuleSetClicked))
             menu.addItem(.separator())
             add("删除无效规则集文件", #selector(deleteInvalidRuleSetClicked))
+        } else if selected.ruleSetExpansionKey != nil {
+            add(selected.isRuleSetExpanded ? "收起规则集内容" : "展开规则集内容", #selector(toggleSelectedRuleSetExpansionClicked))
         }
     }
 
@@ -254,8 +258,130 @@ extension MainWindowController {
         if let invalid = selectedInvalidRuleSet() { deleteInvalidRuleSet(invalid) }
     }
 
+    @objc func toggleSelectedRuleSetExpansionClicked() {
+        let rows = filteredRuleRows()
+        guard rows.indices.contains(rulesTable.selectedRow),
+              let key = rows[rulesTable.selectedRow].ruleSetExpansionKey,
+              let tag = rows[rulesTable.selectedRow].ruleSetCacheTag else { return }
+        toggleRuleSetExpansion(key: key, tag: tag)
+    }
+
     @objc func filterRulesClicked() {
+        cachedFilteredRuleRows = nil
+        cachedRuleSearchQuery = nil
+        ruleSetSearchWorkItem?.cancel()
+        ruleSetSearchWorkItem = nil
+        ruleSetSearchGeneration += 1
+
+        let query = ruleSearchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        ruleSetSearchMatches.removeAll()
         rulesTable.reloadData()
+        guard !query.isEmpty else { return }
+
+        let generation = ruleSetSearchGeneration
+        let text = editor.string
+        let subscriptionID = currentSubscription()?.id
+        guard let config = parseConfigObject(from: text) else { return }
+        let references = ConfigInspection.ruleSetReferences(in: config)
+        guard !references.isEmpty else { return }
+
+        var mutableURLsByTag: [String: URL] = [:]
+        for ref in references where mutableURLsByTag[ref.tag] == nil {
+            let url = ruleSetJSONURL(for: ref.tag)
+            if FileManager.default.fileExists(atPath: url.path) {
+                mutableURLsByTag[ref.tag] = url
+            }
+        }
+        guard !mutableURLsByTag.isEmpty else { return }
+        let urlsByTag = mutableURLsByTag
+
+        let workItem = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.ruleSetSearchGeneration == generation else { return }
+                DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                    var matchedRows: [RuleInfo] = []
+                    var remaining = Self.ruleSetSearchMatchLimit
+                    var anyTruncated = false
+                    var matchIndex = 1
+
+                    for ref in references {
+                        guard remaining > 0 else {
+                            anyTruncated = true
+                            break
+                        }
+                        guard let url = urlsByTag[ref.tag],
+                              let data = try? Data(contentsOf: url) else { continue }
+                        let result = ConfigInspection.searchRuleSetEntries(
+                            from: data,
+                            tag: ref.tag,
+                            strategy: ref.strategy,
+                            query: query,
+                            limit: remaining
+                        )
+                        if result.truncated { anyTruncated = true }
+                        remaining -= result.matches.count
+                        for entry in result.matches {
+                            matchedRows.append(RuleInfo(
+                                customRuleID: nil,
+                                enabled: true,
+                                id: "S\(matchIndex)",
+                                type: entry.type,
+                                value: entry.value,
+                                strategy: ref.strategy,
+                                count: "0",
+                                note: ref.tag,
+                                isSection: false
+                            ))
+                            matchIndex += 1
+                        }
+                    }
+
+                    if !matchedRows.isEmpty {
+                        matchedRows.insert(
+                            RuleInfo(
+                                customRuleID: nil,
+                                enabled: false,
+                                id: "",
+                                type: "",
+                                value: "# 规则集匹配结果",
+                                strategy: "",
+                                count: "",
+                                note: "",
+                                isSection: true
+                            ),
+                            at: 0
+                        )
+                        if anyTruncated {
+                            matchedRows.append(RuleInfo(
+                                customRuleID: nil,
+                                enabled: false,
+                                id: "…",
+                                type: "INFO",
+                                value: "搜索结果已截断（仅显示规则集前 \(Self.ruleSetSearchMatchLimit) 条匹配）",
+                                strategy: "",
+                                count: "0",
+                                note: "请输入更精确的关键词缩小范围",
+                                isSection: false
+                            ))
+                        }
+                    }
+
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self,
+                              self.ruleSetSearchGeneration == generation,
+                              self.editor.string == text,
+                              self.currentSubscription()?.id == subscriptionID,
+                              self.ruleSearchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) == query else { return }
+                        self.ruleSetSearchMatches = matchedRows
+                        self.cachedFilteredRuleRows = nil
+                        self.cachedRuleSearchQuery = nil
+                        self.rulesTable.reloadData()
+                    }
+                }
+            }
+        }
+        ruleSetSearchWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: workItem)
     }
 
     @objc func deleteCustomRuleClicked() {
@@ -318,11 +444,53 @@ extension MainWindowController {
         guard row >= 0, column >= 0,
               sender.tableColumns[column].identifier.rawValue == "enabled" else { return }
         let rows = filteredRuleRows()
-        guard rows.indices.contains(row),
-              rows[row].referenceError == nil,
+        guard rows.indices.contains(row) else { return }
+        if let key = rows[row].ruleSetExpansionKey, let tag = rows[row].ruleSetCacheTag {
+            toggleRuleSetExpansion(key: key, tag: tag)
+            return
+        }
+        guard rows[row].referenceError == nil,
               let ruleID = rows[row].customRuleID,
               let idx = customRules.firstIndex(where: { $0.id == ruleID }) else { return }
         setCustomRuleEnabled(at: idx, to: !customRules[idx].enabled)
+    }
+
+    @objc func rulesTableDoubleClicked(_ sender: NSTableView) {
+        let row = sender.clickedRow
+        let column = sender.clickedColumn
+        guard row >= 0 else { return }
+        if column >= 0, sender.tableColumns[column].identifier.rawValue == "enabled" {
+            return
+        }
+        let rows = filteredRuleRows()
+        guard rows.indices.contains(row),
+              let key = rows[row].ruleSetExpansionKey,
+              let tag = rows[row].ruleSetCacheTag else { return }
+        toggleRuleSetExpansion(key: key, tag: tag)
+    }
+
+    func toggleRuleSetExpansion(key: String, tag: String) {
+        if expandedRuleSetKeys.contains(key) {
+            expandedRuleSetKeys.remove(key)
+            expandedRuleSetTagsByKey.removeValue(forKey: key)
+            let activeTags = Set(expandedRuleSetTagsByKey.values)
+            expandedRuleSetEntries = expandedRuleSetEntries.filter { activeTags.contains($0.key) }
+            _ = RuleSetCacheRequests.forOwner(self).beginRows()
+            ruleRows = buildRuleRows(from: editor.string)
+            cachedRuleSearchQuery = nil
+            cachedFilteredRuleRows = nil
+            rulesTable.reloadData()
+            return
+        }
+
+        guard FileManager.default.fileExists(atPath: ruleSetJSONURL(for: tag).path) else { return }
+        expandedRuleSetKeys.insert(key)
+        expandedRuleSetTagsByKey[key] = tag
+        ruleRows = buildRuleRows(from: editor.string)
+        cachedRuleSearchQuery = nil
+        cachedFilteredRuleRows = nil
+        rulesTable.reloadData()
+        refreshRuleRowsFromCachesInBackground()
     }
 
     func setCustomRuleEnabled(at idx: Int, to enabled: Bool) {
@@ -366,12 +534,55 @@ extension MainWindowController {
 
     func refreshRulesFromEditor() {
         _ = RuleSetCacheRequests.forOwner(self).beginRows()
+        ruleSetSearchWorkItem?.cancel()
+        ruleSetSearchWorkItem = nil
+        ruleSetSearchGeneration += 1
+        ruleSetSearchMatches.removeAll()
         loadRuleSetsForCurrentSubscription()
-        ruleRows = buildRuleRows(from: editor.string)
-        cachedRuleSearchQuery = nil
-        cachedFilteredRuleRows = nil
-        rulesTable.reloadData()
+        if loadedTabIndices.contains(2) {
+            ruleRows = buildRuleRows(from: editor.string)
+            cachedRuleSearchQuery = nil
+            cachedFilteredRuleRows = nil
+            rulesTable.reloadData()
+        } else {
+            ruleRows.removeAll()
+            cachedRuleSearchQuery = nil
+            cachedFilteredRuleRows = nil
+        }
         refreshRuleSetCachesIfNeeded()
+        let isRulesTabActive = (pages?.selectedTabViewItem?.identifier as? String) == "rules"
+        if isRulesTabActive && !expandedRuleSetKeys.isEmpty {
+            refreshRuleRowsFromCachesInBackground()
+        }
+        if isRulesTabActive && !ruleSearchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            filterRulesClicked()
+        }
+    }
+
+    func releaseTransientRuleDisplayCaches() {
+        ruleSetSearchWorkItem?.cancel()
+        ruleSetSearchWorkItem = nil
+        ruleSetSearchGeneration += 1
+
+        let hadTransientState = !expandedRuleSetKeys.isEmpty
+            || !expandedRuleSetTagsByKey.isEmpty
+            || !expandedRuleSetEntries.isEmpty
+            || !ruleSetSearchMatches.isEmpty
+            || cachedFilteredRuleRows != nil
+            || ruleRows.count > 200
+        guard hadTransientState else { return }
+
+        expandedRuleSetKeys.removeAll()
+        expandedRuleSetTagsByKey.removeAll()
+        expandedRuleSetEntries.removeAll()
+        ruleSetSearchMatches.removeAll()
+        cachedFilteredRuleRows = nil
+        cachedRuleSearchQuery = nil
+        _ = RuleSetCacheRequests.forOwner(self).beginRows()
+        ruleRows = buildRuleRows(from: editor.string)
+        if loadedTabIndices.contains(2) {
+            rulesTable.reloadData()
+        }
     }
 
     @objc func refreshRuleSetsManuallyClicked() {
@@ -383,6 +594,17 @@ extension MainWindowController {
 
     @objc func clearRuleSetCacheClicked() {
         RuleSetCacheRequests.forOwner(self).invalidate()
+        ruleSetSearchWorkItem?.cancel()
+        ruleSetSearchWorkItem = nil
+        ruleSetSearchGeneration += 1
+        expandedRuleSetKeys.removeAll()
+        expandedRuleSetTagsByKey.removeAll()
+        expandedRuleSetEntries.removeAll()
+        ruleSetEntryCounts.removeAll()
+        ruleSetSearchMatches.removeAll()
+        cachedRuleSearchQuery = nil
+        cachedFilteredRuleRows = nil
+
         let dir = store.ruleSetsURL
         guard FileManager.default.fileExists(atPath: dir.path) else { showToast("缓存为空", style: .info); return }
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
@@ -399,12 +621,15 @@ extension MainWindowController {
     }
 
     func filteredRuleRows() -> [RuleInfo] {
-        let query = ruleSearchField.stringValue
+        let query = ruleSearchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else {
+            return ruleRows
+        }
         if cachedRuleSearchQuery == query, let cachedFilteredRuleRows {
             return cachedFilteredRuleRows
         }
 
-        let filteredRows = ruleRows.filter { row in
+        var filteredRows = ruleRows.filter { row in
             RuleSearch.matches(
                 type: row.type,
                 value: row.value,
@@ -413,6 +638,26 @@ extension MainWindowController {
                 isSection: row.isSection,
                 query: query
             )
+        }
+        if !ruleSetSearchMatches.isEmpty {
+            var seenExpandedKeys = Set<String>()
+            for row in filteredRows where !row.isSection && row.customRuleID == nil && row.ruleSetID == nil && row.ruleSetExpansionKey == nil {
+                seenExpandedKeys.insert("\(row.type)\u{0}\(row.value)\u{0}\(row.strategy)\u{0}\(row.note)")
+            }
+            var pendingSection: RuleInfo?
+            for match in ruleSetSearchMatches {
+                if match.isSection {
+                    pendingSection = match
+                    continue
+                }
+                let dedupKey = "\(match.type)\u{0}\(match.value)\u{0}\(match.strategy)\u{0}\(match.note)"
+                guard !seenExpandedKeys.contains(dedupKey) else { continue }
+                if let section = pendingSection {
+                    filteredRows.append(section)
+                    pendingSection = nil
+                }
+                filteredRows.append(match)
+            }
         }
         cachedRuleSearchQuery = query
         cachedFilteredRuleRows = filteredRows
@@ -443,47 +688,75 @@ extension MainWindowController {
             return ConfigInspection.ruleRows(in: nil)
         }
         let sets = ruleSetsForCurrentSubscription()
-        var entriesByTag: [String: [RuleSetEntry]] = [:]
-        for tag in ConfigInspection.referencedRuleSetTags(in: config) {
-            if let data = try? Data(contentsOf: ruleSetJSONURL(for: tag)) {
-                entriesByTag[tag] = ConfigInspection.ruleSetEntries(from: data)
-            }
-        }
+        let availableTags = Set(ConfigInspection.referencedRuleSetTags(in: config).filter {
+            FileManager.default.fileExists(atPath: ruleSetJSONURL(for: $0).path)
+        })
         let context = ConfigInspection.RuleContext(
             customRules: customRulesForCurrentSubscription(),
             ruleSets: sets.map { .init(ruleSet: $0, referenceError: ruleSetReferenceError($0, config: config)) },
             invalidRuleSets: invalidRuleSets,
             ruleSetApplyStatus: ruleSetApplyStatus,
-            cachedRuleSetEntries: entriesByTag,
-            downloadingRuleSets: ruleSetDownloads
+            cachedRuleSetEntries: expandedRuleSetEntries,
+            downloadingRuleSets: ruleSetDownloads,
+            availableRuleSetTags: availableTags,
+            ruleSetEntryCounts: ruleSetEntryCounts,
+            expandedRuleSetKeys: expandedRuleSetKeys,
+            maxExpandedEntriesPerRuleSet: Self.ruleSetPreviewLimit
         )
         return ConfigInspection.ruleRows(in: config, context: context)
     }
 
-    /// Snapshot UI-owned model values, then read/expand potentially large rule caches off the main queue.
+    /// Snapshot UI-owned model values, then inspect cache availability and load only expanded rule sets off the main queue.
     func refreshRuleRowsFromCachesInBackground() {
         let text = editor.string
         guard let config = parseConfigObject(from: text) else { return }
         let subscriptionID = currentSubscription()?.id
         let request = RuleSetCacheRequests.forOwner(self).beginRows()
         let urls = ConfigInspection.referencedRuleSetTags(in: config).map { ($0, ruleSetJSONURL(for: $0)) }
+        let expandedKeys = expandedRuleSetKeys
+        let expandedTags = Set(expandedKeys.compactMap { expandedRuleSetTagsByKey[$0] })
         let context = ConfigInspection.RuleContext(
             customRules: customRulesForCurrentSubscription(),
             ruleSets: ruleSetsForCurrentSubscription().map { .init(ruleSet: $0, referenceError: ruleSetReferenceError($0, config: config)) },
-            invalidRuleSets: invalidRuleSets, ruleSetApplyStatus: ruleSetApplyStatus,
-            downloadingRuleSets: ruleSetDownloads)
+            invalidRuleSets: invalidRuleSets,
+            ruleSetApplyStatus: ruleSetApplyStatus,
+            cachedRuleSetEntries: expandedRuleSetEntries,
+            downloadingRuleSets: ruleSetDownloads,
+            ruleSetEntryCounts: ruleSetEntryCounts,
+            expandedRuleSetKeys: expandedKeys,
+            maxExpandedEntriesPerRuleSet: Self.ruleSetPreviewLimit
+        )
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var snapshot = context
+            var availableTags = Set<String>()
+            var loadedEntries: [String: [RuleSetEntry]] = [:]
+            var loadedCounts: [String: Int] = [:]
+
             for (tag, url) in urls {
-                if let data = try? Data(contentsOf: url) {
-                    snapshot.cachedRuleSetEntries[tag] = ConfigInspection.ruleSetEntries(from: data)
-                }
+                guard FileManager.default.fileExists(atPath: url.path) else { continue }
+                availableTags.insert(tag)
+                guard expandedTags.contains(tag),
+                      let data = try? Data(contentsOf: url) else { continue }
+                let preview = ConfigInspection.previewRuleSetEntries(from: data, limit: Self.ruleSetPreviewLimit)
+                loadedEntries[tag] = preview.entries
+                loadedCounts[tag] = preview.totalCount
             }
+
+            snapshot.availableRuleSetTags = availableTags
+            snapshot.cachedRuleSetEntries.merge(loadedEntries) { _, new in new }
+            snapshot.ruleSetEntryCounts.merge(loadedCounts) { _, new in new }
             let rows = ConfigInspection.ruleRows(in: ConfigCodec.parseObject(from: text), context: snapshot)
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.editor.string == text,
                       self.currentSubscription()?.id == subscriptionID,
-                      RuleSetCacheRequests.forOwner(self).isCurrentRows(request) else { return }
+                      RuleSetCacheRequests.forOwner(self).isCurrentRows(request),
+                      self.expandedRuleSetKeys == expandedKeys else { return }
+                for (tag, entries) in loadedEntries {
+                    self.expandedRuleSetEntries[tag] = entries
+                }
+                for (tag, count) in loadedCounts {
+                    self.ruleSetEntryCounts[tag] = count
+                }
                 self.ruleRows = rows
                 self.cachedRuleSearchQuery = nil
                 self.cachedFilteredRuleRows = nil
@@ -631,9 +904,11 @@ extension MainWindowController {
                 throw NSError.user(message)
             }
 
-            let decoded = try JSONSerialization.jsonObject(with: Data(contentsOf: temporaryJSON))
-            guard let object = decoded as? [String: Any], object["rules"] is [[String: Any]] else {
-                throw NSError.user("规则集解包结果无效")
+            try autoreleasepool {
+                let decoded = try JSONSerialization.jsonObject(with: Data(contentsOf: temporaryJSON))
+                guard let object = decoded as? [String: Any], object["rules"] is [[String: Any]] else {
+                    throw NSError.user("规则集解包结果无效")
+                }
             }
 
             // Publication runs only after the current editor and request generation are checked.
@@ -660,7 +935,7 @@ extension MainWindowController {
                 self.finishManualRuleSetRefresh(request, succeeded: true)
                 self.appendLog("[规则集] \(tag) 已\(action == .download ? "下载并" : "从本地")解包\n")
                 // Hidden rules must not parse large JSON caches while the user operates the dashboard.
-                guard (self.pages.selectedTabViewItem?.identifier as? String) == "rules" else { return }
+                guard (self.pages?.selectedTabViewItem?.identifier as? String) == "rules" else { return }
                 self.refreshRuleRowsFromCachesInBackground()
             }
         } catch {
@@ -681,7 +956,7 @@ extension MainWindowController {
     }
 
     func makeRuleCell(for rule: RuleInfo, columnID: String) -> NSView {
-        RuleTableCell.make(for: rule, columnID: columnID) { [self] button, ruleID in
+        RuleTableCell.dequeueOrMake(in: rulesTable, for: rule, columnID: columnID) { [self] button, ruleID in
             // The action indexes persisted rules, not display rows with section headers.
             button.tag = customRules.firstIndex(where: { $0.id == ruleID }) ?? -1
             button.target = self

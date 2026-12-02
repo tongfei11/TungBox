@@ -8,12 +8,12 @@ extension NSColor {
         let r = CGFloat((hex & 0xFF0000) >> 16) / 255.0
         let g = CGFloat((hex & 0x00FF00) >> 8) / 255.0
         let b = CGFloat(hex & 0x0000FF) / 255.0
-        self.init(calibratedRed: r, green: g, blue: b, alpha: alpha)
+        self.init(srgbRed: r, green: g, blue: b, alpha: alpha)
     }
 
     func mixed(with color: NSColor, ratio: CGFloat) -> NSColor {
-        guard let selfRGB = self.usingColorSpace(.deviceRGB),
-              let targetRGB = color.usingColorSpace(.deviceRGB) else {
+        guard let selfRGB = self.usingColorSpace(.sRGB),
+              let targetRGB = color.usingColorSpace(.sRGB) else {
             return self
         }
 
@@ -22,7 +22,7 @@ extension NSColor {
         let b = selfRGB.blueComponent * (1.0 - ratio) + targetRGB.blueComponent * ratio
         let a = selfRGB.alphaComponent * (1.0 - ratio) + targetRGB.alphaComponent * ratio
 
-        return NSColor(calibratedRed: r, green: g, blue: b, alpha: a)
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
     }
 }
 
@@ -39,7 +39,103 @@ struct MD3ColorScheme: Sendable {
 }
 
 @MainActor
+private struct MD3Palette {
+    let primary: NSColor
+    let onPrimary: NSColor
+    let primaryContainer: NSColor
+    let onPrimaryContainer: NSColor
+    let secondaryContainer: NSColor
+    let onSecondaryContainer: NSColor
+    let surface: NSColor
+    let onSurface: NSColor
+    let surfaceContainer: NSColor
+    let surfaceContainerLow: NSColor
+    let surfaceContainerHigh: NSColor
+    let surfaceContainerHighest: NSColor
+    let onSurfaceVariant: NSColor
+    let outline: NSColor
+    let outlineVariant: NSColor
+    let background: NSColor
+    let success: NSColor
+    let successContainer: NSColor
+    let onSuccessContainer: NSColor
+    let error: NSColor
+    let errorContainer: NSColor
+    let onErrorContainer: NSColor
+    let warning: NSColor
+    let downloadColor: NSColor
+
+    private static let srgbWhite = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
+    private static let srgbBlack = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
+
+    static func build(isDark: Bool, scheme: MD3ColorScheme) -> MD3Palette {
+        MD3Palette(
+            primary: isDark ? scheme.darkPrimary : scheme.lightPrimary,
+            onPrimary: isDark ? scheme.darkBackground : srgbWhite,
+            primaryContainer: isDark ? scheme.darkAccent : scheme.lightAccent,
+            onPrimaryContainer: isDark ? scheme.darkPrimary : scheme.lightPrimary,
+            secondaryContainer: isDark
+                ? scheme.darkAccent.mixed(with: srgbWhite, ratio: 0.1)
+                : scheme.lightAccent.mixed(with: srgbBlack, ratio: 0.05),
+            onSecondaryContainer: isDark ? scheme.darkPrimary : scheme.lightPrimary,
+            surface: isDark ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.06) : srgbWhite,
+            onSurface: isDark
+                ? NSColor(srgbRed: 0.89, green: 0.89, blue: 0.92, alpha: 1)
+                : NSColor(srgbRed: 0.18, green: 0.20, blue: 0.24, alpha: 1),
+            surfaceContainer: isDark
+                ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.12)
+                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.04),
+            surfaceContainerLow: isDark
+                ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.08)
+                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.02),
+            surfaceContainerHigh: isDark
+                ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.16)
+                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.08),
+            surfaceContainerHighest: isDark
+                ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.22)
+                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.12),
+            onSurfaceVariant: isDark
+                ? NSColor(srgbRed: 0.75, green: 0.76, blue: 0.80, alpha: 1)
+                : NSColor(srgbRed: 0.40, green: 0.43, blue: 0.48, alpha: 1),
+            outline: isDark
+                ? NSColor(srgbRed: 0.54, green: 0.55, blue: 0.59, alpha: 1)
+                : NSColor(srgbRed: 0.45, green: 0.46, blue: 0.51, alpha: 1),
+            outlineVariant: isDark
+                ? scheme.darkBackground.mixed(with: scheme.darkPrimary, ratio: 0.12)
+                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.08),
+            background: isDark
+                ? scheme.darkBackground
+                : NSColor(srgbRed: 0xEC/255.0, green: 0xEC/255.0, blue: 0xEC/255.0, alpha: 1),
+            success: isDark
+                ? NSColor(srgbRed: 0.44, green: 0.81, blue: 0.55, alpha: 1)
+                : NSColor(srgbRed: 0.08, green: 0.52, blue: 0.20, alpha: 1),
+            successContainer: isDark
+                ? NSColor(srgbRed: 0.05, green: 0.28, blue: 0.12, alpha: 1)
+                : NSColor(srgbRed: 0.86, green: 0.95, blue: 0.88, alpha: 1),
+            onSuccessContainer: isDark
+                ? NSColor(srgbRed: 0.70, green: 0.94, blue: 0.76, alpha: 1)
+                : NSColor(srgbRed: 0.05, green: 0.35, blue: 0.14, alpha: 1),
+            error: isDark
+                ? NSColor(srgbRed: 1.00, green: 0.45, blue: 0.45, alpha: 1)
+                : NSColor(srgbRed: 0.75, green: 0.10, blue: 0.10, alpha: 1),
+            errorContainer: isDark
+                ? NSColor(srgbRed: 0.35, green: 0.08, blue: 0.08, alpha: 1)
+                : NSColor(srgbRed: 0.98, green: 0.88, blue: 0.88, alpha: 1),
+            onErrorContainer: isDark
+                ? NSColor(srgbRed: 1.00, green: 0.70, blue: 0.70, alpha: 1)
+                : NSColor(srgbRed: 0.45, green: 0.05, blue: 0.05, alpha: 1),
+            warning: isDark
+                ? NSColor(srgbRed: 1.00, green: 0.70, blue: 0.30, alpha: 1)
+                : NSColor(srgbRed: 0.85, green: 0.50, blue: 0.05, alpha: 1),
+            downloadColor: isDark ? NSColor(hex: 0x38BDF8) : NSColor(hex: 0x0284C7)
+        )
+    }
+}
+
+@MainActor
 enum MD3 {
+    nonisolated static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+
     static var isDark: Bool {
         get { _isDark }
         set { _isDark = newValue }
@@ -139,16 +235,17 @@ enum MD3 {
         )
     ]
 
+    private static var _currentSchemeIndex: Int = {
+        let val = UserDefaults.standard.integer(forKey: "MD3ColorSchemeIndex")
+        return (val >= 0 && val < colorSchemes.count) ? val : 0
+    }()
+
     static var currentSchemeIndex: Int {
-        get {
-            let val = UserDefaults.standard.integer(forKey: "MD3ColorSchemeIndex")
-            if val >= 0 && val < colorSchemes.count {
-                return val
-            }
-            return 0
-        }
+        get { _currentSchemeIndex }
         set {
-            UserDefaults.standard.set(newValue, forKey: "MD3ColorSchemeIndex")
+            let clamped = (newValue >= 0 && newValue < colorSchemes.count) ? newValue : 0
+            _currentSchemeIndex = clamped
+            UserDefaults.standard.set(clamped, forKey: "MD3ColorSchemeIndex")
         }
     }
 
@@ -156,89 +253,52 @@ enum MD3 {
         colorSchemes[currentSchemeIndex]
     }
 
-    static var primary: NSColor {
-        isDark ? currentScheme.darkPrimary : currentScheme.lightPrimary
-    }
-    static var onPrimary: NSColor {
-        isDark ? currentScheme.darkBackground : NSColor.white
-    }
-    static var primaryContainer: NSColor {
-        isDark ? currentScheme.darkAccent : currentScheme.lightAccent
-    }
-    static var onPrimaryContainer: NSColor {
-        isDark ? currentScheme.darkPrimary : currentScheme.lightPrimary
+    private static var cachedPaletteKey: (isDark: Bool, schemeIndex: Int)?
+    private static var cachedPalette: MD3Palette?
+
+    private static var currentPalette: MD3Palette {
+        let key = (_isDark, _currentSchemeIndex)
+        if let cachedPaletteKey, cachedPaletteKey == key, let cachedPalette {
+            return cachedPalette
+        }
+        let palette = MD3Palette.build(isDark: key.0, scheme: colorSchemes[key.1])
+        cachedPaletteKey = key
+        cachedPalette = palette
+        return palette
     }
 
-    static var secondaryContainer: NSColor {
-        isDark ? currentScheme.darkAccent.mixed(with: .white, ratio: 0.1) : currentScheme.lightAccent.mixed(with: .black, ratio: 0.05)
-    }
-    static var onSecondaryContainer: NSColor {
-        isDark ? currentScheme.darkPrimary : currentScheme.lightPrimary
-    }
+    static var primary: NSColor { currentPalette.primary }
+    static var onPrimary: NSColor { currentPalette.onPrimary }
+    static var primaryContainer: NSColor { currentPalette.primaryContainer }
+    static var onPrimaryContainer: NSColor { currentPalette.onPrimaryContainer }
 
-    static var surface: NSColor {
-        isDark ? currentScheme.darkBackground.mixed(with: .white, ratio: 0.06) : NSColor.white
-    }
-    static var onSurface: NSColor {
-        isDark ? NSColor(calibratedRed: 0.89, green: 0.89, blue: 0.92, alpha: 1) : NSColor(calibratedRed: 0.18, green: 0.20, blue: 0.24, alpha: 1)
-    }
-    static var surfaceContainer: NSColor {
-        isDark ? currentScheme.darkBackground.mixed(with: .white, ratio: 0.12) : currentScheme.lightBackground.mixed(with: currentScheme.lightPrimary, ratio: 0.04)
-    }
-    static var surfaceContainerLow: NSColor {
-        isDark ? currentScheme.darkBackground.mixed(with: .white, ratio: 0.08) : currentScheme.lightBackground.mixed(with: currentScheme.lightPrimary, ratio: 0.02)
-    }
-    static var surfaceContainerHigh: NSColor {
-        isDark ? currentScheme.darkBackground.mixed(with: .white, ratio: 0.16) : currentScheme.lightBackground.mixed(with: currentScheme.lightPrimary, ratio: 0.08)
-    }
-    static var surfaceContainerHighest: NSColor {
-        isDark ? currentScheme.darkBackground.mixed(with: .white, ratio: 0.22) : currentScheme.lightBackground.mixed(with: currentScheme.lightPrimary, ratio: 0.12)
-    }
-    static var onSurfaceVariant: NSColor {
-        isDark ? NSColor(calibratedRed: 0.75, green: 0.76, blue: 0.80, alpha: 1) : NSColor(calibratedRed: 0.40, green: 0.43, blue: 0.48, alpha: 1)
-    }
-    static var outline: NSColor {
-        isDark ? NSColor(calibratedRed: 0.54, green: 0.55, blue: 0.59, alpha: 1) : NSColor(calibratedRed: 0.45, green: 0.46, blue: 0.51, alpha: 1)
-    }
-    static var outlineVariant: NSColor {
-        isDark ? currentScheme.darkBackground.mixed(with: currentScheme.darkPrimary, ratio: 0.12) : currentScheme.lightBackground.mixed(with: currentScheme.lightPrimary, ratio: 0.08)
-    }
-    static var background: NSColor {
-        // 浅色模式：固定 #ECECEC（用户指定）。深色模式保持原 darkBackground。
-        isDark
-            ? currentScheme.darkBackground
-            : NSColor(calibratedRed: 0xEC/255.0, green: 0xEC/255.0, blue: 0xEC/255.0, alpha: 1)
-    }
+    static var secondaryContainer: NSColor { currentPalette.secondaryContainer }
+    static var onSecondaryContainer: NSColor { currentPalette.onSecondaryContainer }
+
+    static var surface: NSColor { currentPalette.surface }
+    static var onSurface: NSColor { currentPalette.onSurface }
+    static var surfaceContainer: NSColor { currentPalette.surfaceContainer }
+    static var surfaceContainerLow: NSColor { currentPalette.surfaceContainerLow }
+    static var surfaceContainerHigh: NSColor { currentPalette.surfaceContainerHigh }
+    static var surfaceContainerHighest: NSColor { currentPalette.surfaceContainerHighest }
+    static var onSurfaceVariant: NSColor { currentPalette.onSurfaceVariant }
+    static var outline: NSColor { currentPalette.outline }
+    static var outlineVariant: NSColor { currentPalette.outlineVariant }
+    static var background: NSColor { currentPalette.background }
 
     // Status colors
-    static var success: NSColor {
-        isDark ? NSColor(calibratedRed: 0.44, green: 0.81, blue: 0.55, alpha: 1) : NSColor(calibratedRed: 0.08, green: 0.52, blue: 0.20, alpha: 1)
-    }
-    static var successContainer: NSColor {
-        isDark ? NSColor(calibratedRed: 0.05, green: 0.28, blue: 0.12, alpha: 1) : NSColor(calibratedRed: 0.86, green: 0.95, blue: 0.88, alpha: 1)
-    }
-    static var onSuccessContainer: NSColor {
-        isDark ? NSColor(calibratedRed: 0.70, green: 0.94, blue: 0.76, alpha: 1) : NSColor(calibratedRed: 0.05, green: 0.35, blue: 0.14, alpha: 1)
-    }
+    static var success: NSColor { currentPalette.success }
+    static var successContainer: NSColor { currentPalette.successContainer }
+    static var onSuccessContainer: NSColor { currentPalette.onSuccessContainer }
 
-    static var error: NSColor {
-        isDark ? NSColor(calibratedRed: 1.00, green: 0.45, blue: 0.45, alpha: 1) : NSColor(calibratedRed: 0.75, green: 0.10, blue: 0.10, alpha: 1)
-    }
-    static var errorContainer: NSColor {
-        isDark ? NSColor(calibratedRed: 0.35, green: 0.08, blue: 0.08, alpha: 1) : NSColor(calibratedRed: 0.98, green: 0.88, blue: 0.88, alpha: 1)
-    }
-    static var onErrorContainer: NSColor {
-        isDark ? NSColor(calibratedRed: 1.00, green: 0.70, blue: 0.70, alpha: 1) : NSColor(calibratedRed: 0.45, green: 0.05, blue: 0.05, alpha: 1)
-    }
+    static var error: NSColor { currentPalette.error }
+    static var errorContainer: NSColor { currentPalette.errorContainer }
+    static var onErrorContainer: NSColor { currentPalette.onErrorContainer }
 
-    static var warning: NSColor {
-        isDark ? NSColor(calibratedRed: 1.00, green: 0.70, blue: 0.30, alpha: 1) : NSColor(calibratedRed: 0.85, green: 0.50, blue: 0.05, alpha: 1)
-    }
+    static var warning: NSColor { currentPalette.warning }
 
     /// Primary accent for download speeds & traffic across light and dark modes
-    static var downloadColor: NSColor {
-        isDark ? NSColor(hex: 0x38BDF8) : NSColor(hex: 0x0284C7)
-    }
+    static var downloadColor: NSColor { currentPalette.downloadColor }
 
     /// Text color for a latency string: < 400ms green, < 800ms orange, ≥ 800ms red.
     /// Non-numeric (未测试 / — / 失败) → neutral.

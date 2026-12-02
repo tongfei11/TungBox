@@ -138,6 +138,7 @@ extension MainWindowController {
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor, constant: -32)
         ])
 
+        subscriptionTable.reloadData()
         refreshSubscriptionEmptyState()
         return view
     }
@@ -465,7 +466,6 @@ extension MainWindowController {
         profiles.append(profile)
         try? content.write(to: store.configURL(for: profile), atomically: true, encoding: .utf8)
         store.saveProfiles(profiles)
-        table.reloadData()
         selectProfile(at: profiles.count - 1)
     }
 
@@ -688,7 +688,6 @@ extension MainWindowController {
         subscriptions[index] = subscription
         store.saveProfiles(profiles)
         store.saveSubscriptions(subscriptions)
-        table.reloadData()
         subscriptionTable.reloadData()
         refreshSubscriptionEmptyState()
         refreshSubscriptionBadge()
