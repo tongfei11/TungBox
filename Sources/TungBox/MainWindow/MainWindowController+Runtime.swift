@@ -61,6 +61,9 @@ extension MainWindowController {
 
     @discardableResult
     func stopService(clearSystemProxySynchronously: Bool = false, isTerminating: Bool = false) -> Task<Void, Never> {
+        if isTerminating {
+            cancelPendingHeapRelief()
+        }
         let coordinator = runtimeCoordinator
         let plan = RuntimeCoordinator.ShutdownPlan(
             disableTun: wasTunActiveInThisSession || coordinator.state.hasRequestedTun,

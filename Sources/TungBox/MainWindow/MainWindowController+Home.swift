@@ -1182,7 +1182,7 @@ extension MainWindowController {
         let statsSelectionID = selectorSelectionID
         let selectorObservation = selectorCoordinator.observationToken
         let prevTotals = prevTrafficTotals
-        let elapsedSinceLast = max(Date().timeIntervalSince(connectionRefreshTime), 0.5)
+        let elapsedSinceLast = max(Date().timeIntervalSince(lastRunningSpeedSampleTime), 0.5)
         let windowVisible = isConsoleWindowVisible
         Task { [self] in
             defer {
@@ -1231,7 +1231,14 @@ extension MainWindowController {
                       self.selectorCoordinator.acceptsObservation(selectorObservation) else { return }
 
                 if let apiConnections {
-                    self.applyConnections(apiConnections, detail: "实时刷新")
+                    self.lastActiveConnectionCount = apiConnections.count
+                    if self.isConsoleWindowVisible {
+                        self.applyConnections(apiConnections, detail: "实时刷新")
+                    } else if !self.connections.isEmpty || !self.prevConnections.isEmpty {
+                        self.connections.removeAll()
+                        self.prevConnections.removeAll()
+                        self.connectionRefreshTime = .distantPast
+                    }
                 }
 
                 // 流量累计走 totals 路径（包含 UDP/IPv6/已关闭短连接），同时算出
@@ -1250,6 +1257,7 @@ extension MainWindowController {
                         let downSpeed = SaturatingArithmetic.rate(bytes: deltaDown, elapsed: elapsedSinceLast)
                         self.updateRealtimeSpeed(uploadSpeed: upSpeed, downloadSpeed: downSpeed)
                     }
+                    self.lastRunningSpeedSampleTime = Date()
                 }
 
                 // Sync active node from Clash API. Delay values are updated only by
@@ -1356,7 +1364,8 @@ extension MainWindowController {
         let isRunning = isProxyRuntimeRunning()
         recentStatusPill.stringValue = isRunning ? "运行正常" : "服务未启动"
         if isRunning {
-            updateConnectionsCard(value: "\(connections.count)", detail: "内存占用: \(memFormatted)")
+            let displayCount = connections.isEmpty ? lastActiveConnectionCount : connections.count
+            updateConnectionsCard(value: "\(displayCount)", detail: "内存占用: \(memFormatted)")
         } else {
             updateConnectionsCard(value: "0", detail: "服务未运行")
         }

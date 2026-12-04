@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import ServiceManagement
 
@@ -271,7 +272,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     let downloadValueLabel = NSTextField(labelWithString: "0 KB/s")
     var currentUploadSpeed = 0
     var currentDownloadSpeed = 0
-    var lastTrayPresentation: String?
+    var lastTrayPresentation: TrayStatusPresentation?
     var wasTunActiveInThisSession = false
     var wasProxyActiveInThisSession = false
     var lastTrayActiveState: Bool? = nil
@@ -308,6 +309,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     /// IPv6 / 已关闭的短连接（per-connection delta 会漏算 YouTube 那种 QUIC 短流）。
     var prevTrafficTotals: [Int: (upload: Int64, download: Int64)] = [:]
     var connectionRefreshTime: Date = .distantPast
+    var lastRunningSpeedSampleTime: Date = .distantPast
+    var lastActiveConnectionCount: Int = 0
+    var pendingHeapReliefWorkItems: [DispatchWorkItem] = []
     var settingsPages: [NSView?] = []
     var settingsTabView = NSView()
     let appVersionFooter = MD3AppVersionFooter()
@@ -420,6 +424,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
     func ensureConsoleWindowLoaded() {
         guard window == nil else { return }
+        cancelPendingHeapRelief()
 
         let consoleWindow = NSWindow(
             contentRect: NSRect(origin: .zero, size: ConsoleLayout.defaultContentSize),
@@ -485,11 +490,36 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         }
     }
 
+    func cancelPendingHeapRelief() {
+        for item in pendingHeapReliefWorkItems {
+            item.cancel()
+        }
+        pendingHeapReliefWorkItems.removeAll()
+    }
+
+    func scheduleHeapReliefAfterTeardown() {
+        cancelPendingHeapRelief()
+        guard !isConsoleWindowLoaded, !runtimeCoordinator.state.isTerminating else { return }
+        for delay in [0.15, 1.5] {
+            let item = DispatchWorkItem { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isConsoleWindowLoaded, !self.runtimeCoordinator.state.isTerminating else { return }
+                    DispatchQueue.global(qos: .utility).async {
+                        malloc_zone_pressure_relief(nil, 0)
+                    }
+                }
+            }
+            pendingHeapReliefWorkItems.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        }
+    }
+
     func teardownConsoleWindow(matching closingWindow: NSWindow? = nil) {
         guard let currentWindow = self.window else { return }
         if let closingWindow {
             guard currentWindow === closingWindow, !currentWindow.isVisible else { return }
         }
+        cancelPendingHeapRelief()
 
         equalizerBarsView.isAnimationEnabled = false
         stopConnectionsRefreshTimer()
@@ -534,6 +564,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         ruleSetSearchMatches.removeAll()
         cachedFilteredRuleRows = nil
         cachedRuleSearchQuery = nil
+        connections.removeAll()
+        prevConnections.removeAll()
+        connectionRefreshTime = .distantPast
         displayedConnections.removeAll()
         zeroStateView = nil
         logsStorage?.setLogText("")
@@ -568,6 +601,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         currentWindow.delegate = nil
         currentWindow.contentView = nil
         self.window = nil
+        scheduleHeapReliefAfterTeardown()
     }
 
     private func resetReusableConsoleControls() {
@@ -1095,6 +1129,9 @@ extension MainWindowController {
         NetworkReachability.shared.onInterfaceChanged = nil
         RecentStatusTracker.shared.onItemsUpdated = nil
         releaseTransientRuleDisplayCaches()
+        connections.removeAll()
+        prevConnections.removeAll()
+        connectionRefreshTime = .distantPast
         releaseTransientConnectionsDisplay()
         releaseTransientLogDisplay()
         flushTrafficHistoryIfNeeded(force: true)

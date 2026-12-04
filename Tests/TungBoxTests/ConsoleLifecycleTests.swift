@@ -141,8 +141,11 @@ final class ConsoleLifecycleTests: XCTestCase {
             let savedConfig = controller.editor.string
             controller.appendLog("[LifecycleTest] keep background log buffer\n")
             let savedLogBuffer = controller.logBuffer
+            let mockConn = ConnectionInfo(id: "c1", network: "tcp", status: "active", source: "127.0.0.1:1000", destination: "example.com:443", rule: "rule", outbound: "proxy", upload: 10, download: 20)
+            controller.connections = [mockConn]
+            controller.prevConnections = [mockConn]
 
-            // 3. Teardown releases UI/observers while keeping background runtime state intact.
+            // 3. Teardown releases UI/observers and connection snapshots while keeping background runtime state intact.
             controller.teardownConsoleWindow()
             XCTAssertNil(controller.window)
             XCTAssertFalse(controller.isConsoleWindowLoaded)
@@ -156,11 +159,16 @@ final class ConsoleLifecycleTests: XCTestCase {
             XCTAssertNil(controller.logsStorage)
             XCTAssertTrue(controller.ruleRows.isEmpty)
             XCTAssertTrue(controller.displayedConnections.isEmpty)
+            XCTAssertTrue(controller.connections.isEmpty)
+            XCTAssertTrue(controller.prevConnections.isEmpty)
+            XCTAssertFalse(controller.pendingHeapReliefWorkItems.isEmpty)
             XCTAssertEqual(controller.profiles.map(\.id), savedProfileIDs)
             XCTAssertEqual(controller.editor.string, savedConfig)
             XCTAssertEqual(controller.logBuffer, savedLogBuffer)
 
-            // 4. Repeated remount -> teardown cycles do not leak columns, observers, or constraints.
+            // 4. Repeated remount -> teardown cycles cancel pending heap relief and do not leak columns, observers, or constraints.
+            controller.ensureConsoleWindowLoaded()
+            XCTAssertTrue(controller.pendingHeapReliefWorkItems.isEmpty)
             mountAllTabsAndSettings()
             controller.teardownConsoleWindow()
             mountAllTabsAndSettings()

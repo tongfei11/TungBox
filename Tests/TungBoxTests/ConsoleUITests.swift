@@ -865,6 +865,43 @@ final class ConsoleUITests: XCTestCase {
         XCTAssertTrue(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: true))
         XCTAssertFalse(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false))
 
+        let idleIconOnly = TrayPresentationState.buttonPresentation(
+            style: .iconOnly, isActive: false, uploadSpeed: 0, downloadSpeed: 0
+        )
+        let fluctuatingIconOnly = TrayPresentationState.buttonPresentation(
+            style: .iconOnly, isActive: false, uploadSpeed: 500_000, downloadSpeed: 1_200_000
+        )
+        XCTAssertEqual(idleIconOnly, fluctuatingIconOnly)
+        XCTAssertEqual(idleIconOnly.title, "")
+        XCTAssertEqual(idleIconOnly.length, 24)
+        XCTAssertEqual(idleIconOnly.iconName, "off")
+        let activeIconOnly = TrayPresentationState.buttonPresentation(
+            style: .iconOnly, isActive: true, uploadSpeed: 0, downloadSpeed: 0
+        )
+        XCTAssertNotEqual(idleIconOnly, activeIconOnly)
+        XCTAssertEqual(activeIconOnly.iconName, "on")
+
+        for style: TrayIconStyle in [.iconAndSpeed, .speedOnly] {
+            let bucketA = TrayPresentationState.buttonPresentation(
+                style: style, isActive: true, uploadSpeed: 1024, downloadSpeed: 1024
+            )
+            let bucketSame = TrayPresentationState.buttonPresentation(
+                style: style, isActive: true, uploadSpeed: 1200, downloadSpeed: 1400
+            )
+            let bucketB = TrayPresentationState.buttonPresentation(
+                style: style, isActive: true, uploadSpeed: 2048, downloadSpeed: 1024
+            )
+            XCTAssertEqual(bucketA, bucketSame)
+            XCTAssertEqual(bucketA.title, "↑ 1KB/s\n↓ 1KB/s")
+            XCTAssertNotEqual(bucketA, bucketB)
+            XCTAssertEqual(bucketA.length, style == .speedOnly ? 52 : 78)
+            XCTAssertEqual(bucketA.iconName, style == .speedOnly ? nil : "on")
+        }
+        XCTAssertNotEqual(
+            TrayPresentationState.buttonPresentation(style: .iconAndSpeed, isActive: true, uploadSpeed: 1024, downloadSpeed: 1024),
+            TrayPresentationState.buttonPresentation(style: .speedOnly, isActive: true, uploadSpeed: 1024, downloadSpeed: 1024)
+        )
+
         let menu = NSMenu()
         let item = NSMenuItem(title: "延迟测试", action: nil, keyEquivalent: "")
         let view = TrayLatencyTestView(width: 280)

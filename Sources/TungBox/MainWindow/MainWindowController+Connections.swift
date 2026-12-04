@@ -249,6 +249,8 @@ extension MainWindowController {
         trafficDestinationTracker = TrafficDestinationTracker()
         prevTrafficTotals.removeAll()   // sing-box 重启时基准会归零，下次重新算
         connectionRefreshTime = .distantPast
+        lastRunningSpeedSampleTime = .distantPast
+        lastActiveConnectionCount = 0
         if isConsoleWindowVisible && isConnectionsPageSelected() {
             refreshConnectionsTable()
         } else {
@@ -332,6 +334,7 @@ extension MainWindowController {
 
         prevConnections = list
         connectionRefreshTime = now
+        lastActiveConnectionCount = list.count
         refreshConnectionsTable()
         if isConsoleWindowVisible {
             updateConnectionsCard(value: "\(connections.count)", detail: detail)
@@ -434,6 +437,7 @@ extension MainWindowController {
                 await MainActor.run {
                     // Remove from the unfiltered list too
                     connections.removeAll { $0.id == conn.id }
+                    lastActiveConnectionCount = connections.count
                     refreshConnectionsTable()
                     appendLog("[连接] 已关闭 \(conn.destination)\n")
                 }
@@ -453,6 +457,7 @@ extension MainWindowController {
             do {
                 _ = try await ClashAPI.closeConnections(port: delayAPIPort())
                 connections.removeAll()
+                lastActiveConnectionCount = 0
                 refreshConnectionsTable()
                 appendLog("[连接] 已关闭全部连接\n")
             } catch {
