@@ -20,9 +20,6 @@
 - 优化 TUN 物理网络变化监听与 IPv4 直连出口刷新逻辑，网络切换更稳。
 - 移除状态栏图标的粘滞版本提示，修复交互细节。
 
-### OpenWrt 路由端（源码同步）
-- 新增 OpenWrt Rust 守护进程 `tungboxd`、nftables 回滚机制与 LuCI 管理界面，并同步对齐 Clash YAML 全参数解析（Hy2 混淆/端口跳跃、TUIC ALPN/参数、SS 插件、`smux`、`httpupgrade`/`h2` 等）。
-
 ---
 
 ## 安装注意事项
