@@ -4,7 +4,12 @@ import Foundation
 /// Adapts controller-owned services and presentation to the runtime flow. The
 /// coordinator never reads controls, defaults, files or processes directly.
 extension MainWindowController {
-    func reloadTunConfigInPlace(configText: String) async -> Bool {
+    func reloadTunConfigInPlace(
+        configText: String,
+        reason: String? = nil,
+        refreshExternalIP: Bool = false,
+        requirePhysicalInterface: Bool = false
+    ) async -> Bool {
         guard let request = runtimeCoordinator.state.request,
               runtimeCoordinator.isCurrent(request), isTunEnabled else { return false }
         nodeDelayTestID = UUID()
@@ -13,11 +18,16 @@ extension MainWindowController {
         let coordinator = runtimeCoordinator
         let profileID = selectedIndex.map { profiles[$0].id }
         var preparedIPv6Egress: Bool?
+        var preparedPhysicalNetwork: TunPhysicalNetworkSignature?
         let success = await coordinator.reloadTun(source: configText, services: .init(
             discover: services.discoverTunNetwork,
             prepare: { source, network in
+                if requirePhysicalInterface && network.physicalInterface == nil {
+                    throw NSError.user("物理出口暂不可用，等待网络恢复后重试")
+                }
                 let prepared = try self.preparedTunConfig(from: source, networkSnapshot: network)
                 preparedIPv6Egress = prepared.supportsIPv6
+                preparedPhysicalNetwork = network.physicalNetworkSignature
                 return prepared.text
             },
             write: { prepared in
@@ -30,9 +40,20 @@ extension MainWindowController {
         )) { self.handleRuntimeLifecycleEvent($0) }
         if success {
             appliedTunIPv6Egress = preparedIPv6Egress
+            if let preparedPhysicalNetwork {
+                appliedTunNetworkSignature = preparedPhysicalNetwork
+                tunObservedNetworkOffline = false
+                nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + 60
+            }
+            if let reason {
+                appendLog("[TUN] 已下发 TUN 重载配置（\(reason)），守护进程将重绑出口并刷新 DNS\n")
+            }
             coordinator.schedule(after: 3) { [weak self] in
                 guard let self, self.isTunEnabled, self.selectedIndex.map({ self.profiles[$0].id }) == profileID else { return }
                 self.reconcileSelectorSelectionsToConfig()
+                if refreshExternalIP {
+                    self.refreshExternalIP(force: true)
+                }
             }
         }
         return success
@@ -40,6 +61,9 @@ extension MainWindowController {
 
     @discardableResult
     func stopService(clearSystemProxySynchronously: Bool = false, isTerminating: Bool = false) -> Task<Void, Never> {
+        if isTerminating {
+            cancelPendingHeapRelief()
+        }
         let coordinator = runtimeCoordinator
         let plan = RuntimeCoordinator.ShutdownPlan(
             disableTun: wasTunActiveInThisSession || coordinator.state.hasRequestedTun,
@@ -65,6 +89,7 @@ extension MainWindowController {
                 stopSystemHostsWatching()
                 stopStatsTimer()
                 stopConnectionsRefreshTimer()
+                flushTrafficHistoryIfNeeded(force: true)
                 externalIPRefreshTask?.cancel()
                 externalIPRefreshTask = nil
                 externalIPRefreshID = UUID()
@@ -108,27 +133,34 @@ extension MainWindowController {
             Task { @MainActor [weak self] in self?.appendLog(text) }
         }
         var preparedIPv6Egress: Bool?
+        var preparedPhysicalNetwork: TunPhysicalNetworkSignature?
         return .init(
             tunStatus: { try await coordinator.performBlocking(for: request) { TunServiceManager.status(store: storeCopy) } },
             discoverTunNetwork: { [self] source in
                 let hosts = tunUpstreamHosts(in: source)
                 return try await coordinator.performBlocking(for: request) {
-                    let interface = TunServiceManager.defaultNetworkInterface()
+                    let signature = TunServiceManager.currentPhysicalNetworkSignature()
                     return TUNRuntimeConfigBuilder.NetworkSnapshot(
-                        physicalInterface: interface,
+                        physicalInterface: signature?.interface,
                         resolvedAddressesByHost: self.resolvePublicIPv4Addresses(forHosts: hosts),
-                        supportsIPv6: TunServiceManager.supportsIPv6Egress(on: interface)
+                        supportsIPv6: signature?.supportsIPv6,
+                        physicalNetworkSignature: signature
                     )
                 }
             },
             prepareTunConfig: { [self] source, network in
                 let prepared = try preparedTunConfig(from: source, networkSnapshot: network)
                 preparedIPv6Egress = prepared.supportsIPv6
+                preparedPhysicalNetwork = network.physicalNetworkSignature
                 return prepared.text
             },
             enableTun: { [self] text in
                 try await coordinator.performBlocking(for: request) { try TunServiceManager.enable(store: storeCopy, configText: text) }
-                if coordinator.isCurrent(request) { appliedTunIPv6Egress = preparedIPv6Egress }
+                if coordinator.isCurrent(request) {
+                    appliedTunIPv6Egress = preparedIPv6Egress
+                    appliedTunNetworkSignature = preparedPhysicalNetwork
+                    tunObservedNetworkOffline = false
+                }
             },
             disableTun: { try TunServiceManager.disable(store: storeCopy) },
             waitForTunStop: { _ = TunServiceManager.waitUntilStopped(store: storeCopy, timeout: 8) },
@@ -175,6 +207,7 @@ extension MainWindowController {
             wasTunActiveInThisSession = false
             refreshExternalIP(force: true)
         case .tunFailed(let error):
+            stopTunRequestHeartbeat()
             isTunEnabled = false
             UserDefaults.standard.set(false, forKey: "tunEnabled")
             tunTransition = .none
@@ -614,7 +647,7 @@ extension MainWindowController {
     }
 
     nonisolated func resolvePublicIPv4Addresses(for host: String) -> [String] {
-        let output = runProcessAndGetOutput("/usr/bin/dscacheutil", args: ["-q", "host", "-a", "name", host])
+        let output = runProcessAndGetOutput("/usr/bin/dscacheutil", args: ["-q", "host", "-a", "name", host], timeout: 2.0)
         var addresses: [String] = []
         var seen = Set<String>()
         for line in output.components(separatedBy: .newlines) {
@@ -687,7 +720,8 @@ extension MainWindowController {
     }
     @discardableResult
     func stopServiceFromDelegate() -> Task<Void, Never> {
-        stopService(clearSystemProxySynchronously: true, isTerminating: true)
+        flushTrafficHistoryIfNeeded(force: true)
+        return stopService(clearSystemProxySynchronously: true, isTerminating: true)
     }
 
     nonisolated func runCommand(_ binary: String, args: [String], timeoutSeconds: TimeInterval = 3) -> String {

@@ -3,7 +3,7 @@
 .swiftpm/
 cache.db
 CorePatches/
-scripts/
+/scripts/
 .gitattributes
 *.app/
 *.dmg
@@ -17,3 +17,6 @@ Sources/TungBox/main.swift.bak
 .local-docs/
 *_PLAN.md
 SECURITY_REVIEW_AND_REMEDIATION.md
+
+# OpenWrt Rust daemon build artifacts
+openwrt/tungboxd/target/

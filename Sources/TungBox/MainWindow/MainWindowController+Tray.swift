@@ -21,9 +21,47 @@ enum TrayIconStyle: Int {
     }
 }
 
+struct TrayStatusPresentation: Equatable {
+    let style: TrayIconStyle
+    let iconName: String?
+    let title: String
+
+    var length: CGFloat {
+        switch style {
+        case .iconOnly: return 24
+        case .speedOnly: return 52
+        case .iconAndSpeed: return 78
+        }
+    }
+}
+
 enum TrayPresentationState {
     static func isActive(systemProxyEnabled: Bool, tunEnabled: Bool) -> Bool {
         systemProxyEnabled || tunEnabled
+    }
+
+    static func formatSpeed(_ bytes: Int) -> String {
+        let units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"]
+        var value = Double(bytes)
+        var index = 0
+        while value >= 999.5 && index < units.count - 1 {
+            value /= 1024.0
+            index += 1
+        }
+        return "\(Int(value.rounded()))\(units[index])"
+    }
+
+    static func buttonPresentation(
+        style: TrayIconStyle,
+        isActive: Bool,
+        uploadSpeed: Int,
+        downloadSpeed: Int
+    ) -> TrayStatusPresentation {
+        let iconName = style == .speedOnly ? nil : (isActive ? "on" : "off")
+        let title = style == .iconOnly
+            ? ""
+            : "↑ \(formatSpeed(uploadSpeed))\n↓ \(formatSpeed(downloadSpeed))"
+        return TrayStatusPresentation(style: style, iconName: iconName, title: title)
     }
 }
 
@@ -231,10 +269,14 @@ extension MainWindowController {
 
     func trayIcon() -> NSImage? {
         let name = isTrayPresentationActive ? "on" : "off"
+        if let cached = trayIconCache[name] {
+            return cached
+        }
         guard let url = AppResources.url(forResource: name, withExtension: "png", subdirectory: "Tray"),
               let image = NSImage(contentsOf: url) else { return nil }
         image.size = NSSize(width: 20, height: 20)
         image.isTemplate = true
+        trayIconCache[name] = image
         return image
     }
 
@@ -268,21 +310,34 @@ extension MainWindowController {
         return (imageView, label)
     }
 
+    @MainActor
+    private static let traySpeedTitleAttributes: [NSAttributedString.Key: Any] = {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        paragraph.minimumLineHeight = 10
+        paragraph.maximumLineHeight = 10
+        return [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .regular),
+            .paragraphStyle: paragraph,
+            .baselineOffset: -4.5
+        ]
+    }()
+
     func configureStatusButton(_ button: NSStatusBarButton?) {
         guard let button, let statusItem = self.statusItem else { return }
-        let style = TrayIconStyle.current
-        let active = isTrayPresentationActive
-        let delay = nodes.first(where: { $0.tag == resolveActiveOutbound(proxiesObj: lastProxiesObj).name })?.delay ?? ""
-        let presentation = "\(style.rawValue)|\(active)|\(currentUploadSpeed)|\(currentDownloadSpeed)|\(delay)"
-        if lastTrayPresentation == presentation {
-            return
-        }
+        let presentation = TrayPresentationState.buttonPresentation(
+            style: TrayIconStyle.current,
+            isActive: isTrayPresentationActive,
+            uploadSpeed: currentUploadSpeed,
+            downloadSpeed: currentDownloadSpeed
+        )
+        guard lastTrayPresentation != presentation else { return }
         lastTrayPresentation = presentation
 
         // Use the native status-bar button. Nested custom views force AppKit to
         // continuously snapshot the status-item replicant on recent macOS.
-        statusItem.length = style == .iconOnly ? 24 : (style == .speedOnly ? 52 : 78)
-        button.image = style == .speedOnly ? nil : trayIcon()
+        statusItem.length = presentation.length
+        button.image = presentation.iconName == nil ? nil : trayIcon()
         button.imageScaling = .scaleProportionallyDown
         button.imagePosition = .imageLeading
         button.imageHugsTitle = true
@@ -290,29 +345,14 @@ extension MainWindowController {
         button.cell?.wraps = true
         button.cell?.isScrollable = false
         button.cell?.truncatesLastVisibleLine = false
-        button.title = style == .iconOnly ? "" : "↑ \(formatTraySpeed(currentUploadSpeed))\n↓ \(formatTraySpeed(currentDownloadSpeed))"
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.minimumLineHeight = 10
-        paragraph.maximumLineHeight = 10
-        button.attributedTitle = NSAttributedString(string: button.title, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .regular),
-            .paragraphStyle: paragraph,
-            .baselineOffset: -4.5
-        ])
-        button.toolTip = TungBoxVersion.display
-        return
+        button.title = presentation.title
+        button.attributedTitle = presentation.title.isEmpty
+            ? NSAttributedString(string: "")
+            : NSAttributedString(string: presentation.title, attributes: Self.traySpeedTitleAttributes)
     }
 
     func formatTraySpeed(_ bytes: Int) -> String {
-        let units = ["B/s", "KB/s", "MB/s", "GB/s", "TB/s"]
-        var value = Double(bytes)
-        var index = 0
-        while value >= 999.5 && index < units.count - 1 {
-            value /= 1024.0
-            index += 1
-        }
-        return "\(Int(value.rounded()))\(units[index])"
+        TrayPresentationState.formatSpeed(bytes)
     }
 
     @objc func toggleProxyServiceFromTray() {

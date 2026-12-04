@@ -5,6 +5,7 @@ import AppKit
 @MainActor
 final class ConsoleWindowDelegate: NSObject, NSWindowDelegate {
     var onClose: ((Notification) -> Void)?
+    var onDeminiaturize: ((Notification) -> Void)?
     private var changingFullScreen = false
 
     func configure(_ window: NSWindow) {
@@ -42,5 +43,6 @@ final class ConsoleWindowDelegate: NSObject, NSWindowDelegate {
         windowDidResize(Notification(name: NSWindow.didResizeNotification, object: window))
     }
     func windowDidFailToExitFullScreen(_ window: NSWindow) { changingFullScreen = false }
+    func windowDidDeminiaturize(_ notification: Notification) { onDeminiaturize?(notification) }
     func windowWillClose(_ notification: Notification) { onClose?(notification) }
 }

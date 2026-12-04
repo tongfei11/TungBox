@@ -64,12 +64,15 @@ enum SubscriptionImporter {
     /// with real nodes (not the "skeleton" some panels return for unrecognized UAs).
     /// Also returns the standard `subscription-userinfo` header so the UI can show
     /// traffic usage / expiry.
-    static func fetchBest(urlString: String) throws -> (text: String, userAgent: String, info: SubscriptionUserInfo) {
+    static func fetchBest(
+        urlString: String,
+        fetcher: (String, String) throws -> (String, String?) = { try fetchWithHeader(urlString: $0, userAgent: $1) }
+    ) throws -> (text: String, userAgent: String, info: SubscriptionUserInfo) {
         var lastError: Error? = nil
         var lastFetched: (text: String, info: SubscriptionUserInfo)? = nil
         for ua in fallbackUserAgents {
             do {
-                let (text, header) = try fetchWithHeader(urlString: urlString, userAgent: ua)
+                let (text, header) = try fetcher(urlString, ua)
                 let info = parseSubscriptionUserInfo(header)
                 lastFetched = (text, info)
                 do {
@@ -87,6 +90,26 @@ enum SubscriptionImporter {
         }
         if let f = lastFetched { return (f.text, fallbackUserAgents.last ?? "", f.info) }
         throw lastError ?? NSError.user("订阅下载失败")
+    }
+
+    struct PreparedAddition {
+        var config: String
+        var nodeCount: Int
+        var userAgent: String
+        var info: SubscriptionUserInfo
+    }
+
+    /// Validate and generate the configuration before the UI saves a new subscription.
+    static func prepareAddition(
+        urlString: String,
+        profileName: String,
+        fetcher: (String) throws -> (text: String, userAgent: String, info: SubscriptionUserInfo) = { try fetchBest(urlString: $0) }
+    ) throws -> PreparedAddition {
+        let fetched = try fetcher(urlString)
+        let nodes = try extractNodes(from: fetched.text)
+        guard !nodes.isEmpty else { throw NSError.user("订阅中没有可用节点，请检查订阅地址或稍后重试。") }
+        let config = try singBoxConfig(from: fetched.text, profileName: profileName)
+        return PreparedAddition(config: config, nodeCount: nodes.count, userAgent: fetched.userAgent, info: fetched.info)
     }
 
     /// fetch 的内部版本，同时返回响应里的 `subscription-userinfo`。

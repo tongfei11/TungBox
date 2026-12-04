@@ -33,11 +33,10 @@ enum TrafficTrendStore {
             let calendar = Calendar.current
             let now = Date()
             var labels: [String] = []
-            let dayFormatter = DateFormatter()
-            dayFormatter.dateFormat = "MM-dd"
             for i in (0..<7).reversed() {
                 if let date = calendar.date(byAdding: .day, value: -i, to: now) {
-                    labels.append(dayFormatter.string(from: date))
+                    let components = calendar.dateComponents([.month, .day], from: date)
+                    labels.append(String(format: "%02d-%02d", components.month ?? 0, components.day ?? 0))
                 }
             }
             let multipliers = [0.4, 0.6, 0.8, 0.5, 0.9, 1.1, 1.0]

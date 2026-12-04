@@ -1,9 +1,10 @@
 import AppKit
 import Foundation
+import ImageIO
 
 enum TungBoxVersion {
     static let release = "0.4.1"
-    static let build = "0308"
+    static let build = "0322"
     static let current = "\(release)(\(build))"
     static let display = "TungBox v\(current)"
 }
@@ -56,5 +57,31 @@ enum AppResources {
             }
         }
         return nil
+    }
+
+    static func shouldOverrideApplicationIcon(
+        bundleURL: URL = Bundle.main.bundleURL,
+        infoDictionary: [String: Any]? = Bundle.main.infoDictionary
+    ) -> Bool {
+        let isAppBundle = bundleURL.pathExtension.lowercased() == "app"
+        let hasBundleIcon = (infoDictionary?["CFBundleIconName"] as? String).map { !$0.isEmpty } == true
+            || (infoDictionary?["CFBundleIconFile"] as? String).map { !$0.isEmpty } == true
+        return !(isAppBundle && hasBundleIcon)
+    }
+
+    @MainActor
+    static func dockIconImage(from url: URL, pointSize: CGFloat = 128, scale: CGFloat = 2) -> NSImage? {
+        let maxPixelSize = max(1, Int((pointSize * scale).rounded()))
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return NSImage(cgImage: cgImage, size: NSSize(width: pointSize, height: pointSize))
     }
 }

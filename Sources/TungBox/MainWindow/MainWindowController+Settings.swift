@@ -47,28 +47,8 @@ extension MainWindowController {
             self?.settingsTabView.layer?.backgroundColor = MD3.background.cgColor
         }
 
-        settingsPages = [
-            makeSettingsGeneralPage(),
-            makeSettingsCorePage(),
-            makeSettingsTunPage(),
-            makeSettingsDNSPage(),
-            makeSettingsRuleSetPage(),
-            makeSettingsAppearancePage(),
-            makeSettingsAboutPage()
-        ]
-        
-        settingsPages.forEach { ConsoleControlLayout.equalizePageActions(in: $0) }
-        if !settingsPages.isEmpty {
-            let firstPage = settingsPages[0]
-            settingsTabView.addSubview(firstPage)
-            firstPage.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                firstPage.leadingAnchor.constraint(equalTo: settingsTabView.leadingAnchor),
-                firstPage.trailingAnchor.constraint(equalTo: settingsTabView.trailingAnchor),
-                firstPage.topAnchor.constraint(equalTo: settingsTabView.topAnchor),
-                firstPage.bottomAnchor.constraint(equalTo: settingsTabView.bottomAnchor)
-            ])
-        }
+        settingsPages = Array(repeating: nil, count: SettingsPageNavigation.titles.count)
+        showSettingsSubpage(at: 0)
 
         view.addSubview(headerStack)
         view.addSubview(settingsTabView)
@@ -89,10 +69,36 @@ extension MainWindowController {
     }
 
     @objc func settingsTabChanged(_ sender: MD3SegmentedControl) {
-        let index = sender.selectedSegment
-        guard index >= 0 && index < settingsPages.count else { return }
+        showSettingsSubpage(at: sender.selectedSegment)
+    }
+
+    private func ensureSettingsSubpageLoaded(at index: Int) -> NSView? {
+        guard index >= 0, index < SettingsPageNavigation.titles.count else { return nil }
+        if settingsPages.count != SettingsPageNavigation.titles.count {
+            settingsPages = Array(repeating: nil, count: SettingsPageNavigation.titles.count)
+        }
+        if let existing = settingsPages[index] {
+            return existing
+        }
+        let page: NSView
+        switch index {
+        case 0: page = makeSettingsGeneralPage()
+        case 1: page = makeSettingsCorePage()
+        case 2: page = makeSettingsTunPage()
+        case 3: page = makeSettingsDNSPage()
+        case 4: page = makeSettingsRuleSetPage()
+        case 5: page = makeSettingsAppearancePage()
+        case 6: page = makeSettingsAboutPage()
+        default: return nil
+        }
+        ConsoleControlLayout.equalizePageActions(in: page)
+        settingsPages[index] = page
+        return page
+    }
+
+    func showSettingsSubpage(at index: Int) {
+        guard let newPage = ensureSettingsSubpageLoaded(at: index) else { return }
         settingsTabView.subviews.forEach { $0.removeFromSuperview() }
-        let newPage = settingsPages[index]
         settingsTabView.addSubview(newPage)
         newPage.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -455,11 +461,6 @@ extension MainWindowController {
         selectPage(at: 5)
     }
 
-    @objc func tableClicked() {
-        guard table.selectedRow >= 0 else { return }
-        selectProfile(at: table.selectedRow)
-    }
-
     @objc func newClicked() {
         let name = "配置 \(profiles.count + 1)"
         createProfile(named: name, content: defaultConfig())
@@ -480,7 +481,6 @@ extension MainWindowController {
         store.deleteConfig(for: profile)
         profiles.remove(at: index)
         store.saveProfiles(profiles)
-        table.reloadData()
         selectedIndex = nil
         editor.string = ""
         if !profiles.isEmpty { selectProfile(at: min(index, profiles.count - 1)) }
@@ -607,6 +607,9 @@ extension MainWindowController {
         confirmTitle: String = "确定",
         cancelTitle: String = "取消"
     ) -> MD3Dialog {
+        if window?.contentView == nil {
+            showConsoleWindow()
+        }
         guard let contentView = window?.contentView else { fatalError("No content view") }
         let dialog = MD3Dialog(
             title: title,

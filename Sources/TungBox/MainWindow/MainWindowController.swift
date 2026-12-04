@@ -1,6 +1,12 @@
 import AppKit
+import Darwin
 import Foundation
 import ServiceManagement
+
+@MainActor
+final class ConfigTextStore {
+    var string: String = ""
+}
 
 final class MainWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSWindowDelegate {
     let store: Store
@@ -40,6 +46,13 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var ruleRows: [RuleInfo] = []
     var cachedFilteredRuleRows: [RuleInfo]?
     var cachedRuleSearchQuery: String?
+    var expandedRuleSetKeys = Set<String>()
+    var expandedRuleSetTagsByKey: [String: String] = [:]
+    var expandedRuleSetEntries: [String: [RuleSetEntry]] = [:]
+    var ruleSetEntryCounts: [String: Int] = [:]
+    var ruleSetSearchMatches: [RuleInfo] = []
+    var ruleSetSearchWorkItem: DispatchWorkItem?
+    var ruleSetSearchGeneration = 0
     var connections: [ConnectionInfo] = []
     var displayedConnections: [ConnectionInfo] = []
     var ruleSetDownloads = Set<String>()
@@ -67,7 +80,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         }
     }
 
-    let split = FixedSidebarLayout()
+    var split: FixedSidebarLayout?
     let currentNodeNameLabel = NSTextField(labelWithString: "未连接")
     let currentNodeAutoBadge = CenteredPillLabel(labelWithString: "自动")
     let currentNodeDelayLabel = NSTextField(labelWithString: "—")
@@ -88,13 +101,13 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     let externalIPRefreshButton = NSButton()
     var externalIPRefreshTask: Task<Void, Never>?
     var externalIPRefreshID = UUID()
-    let trafficTrendChartView = TrafficTrendChartView()
+    var trafficTrendChartView = TrafficTrendChartView()
     let trafficTotalValueLabel = NSTextField(labelWithString: "0 B")
     let trafficUploadStatLabel = NSTextField(labelWithString: "2.1 GB")
     let trafficDownloadStatLabel = NSTextField(labelWithString: "1.2 GB")
-    let uploadWaveChartView = SpeedWaveChartView()
-    let downloadWaveChartView = SpeedWaveChartView()
-    let trafficDonutChartView = TrafficDonutChartView()
+    var uploadWaveChartView = SpeedWaveChartView()
+    var downloadWaveChartView = SpeedWaveChartView()
+    var trafficDonutChartView = TrafficDonutChartView()
     let donutProxyLabel = NSTextField(labelWithString: "代理 0 B  0%")
     let donutDirectLabel = NSTextField(labelWithString: "直连 0 B  0%")
     let donutOtherLabel = NSTextField(labelWithString: "其他 0 B  0%")
@@ -105,21 +118,33 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     let donutOtherAmountLabel = NSTextField(labelWithString: "0 B")
     let donutOtherRatioLabel = NSTextField(labelWithString: "0%")
     let memoryValueLabel = NSTextField(labelWithString: "65.3 MB")
-    let memoryRingView = MemoryRingView()
-    let equalizerBarsView = EqualizerBarsView()
-    let recentStatusStack = NSStackView()
+    var memoryRingView = MemoryRingView()
+    var equalizerBarsView = EqualizerBarsView()
+    var recentStatusStack = NSStackView()
     let recentStatusPill = MD3StatusBadgeView()
 
-    let table = NSTableView()
-    let subscriptionTable = NSTableView()
-    let nodeTable = NSTableView()
-    let rulesTable = ControlFriendlyTableView()
-    let connectionsTable = NSTableView()
-    let nodeGroupsStack = NSStackView()
-    let pages = ConsoleTabView()
+    var subscriptionTable = NSTableView()
+    var rulesTable = ControlFriendlyTableView()
+    var connectionsTable = NSTableView()
+    var nodeGroupsStack = NSStackView()
+    var pages: ConsoleTabView?
+    var loadedTabIndices = Set<Int>()
+    var nodeGroupsViewNeedsRefresh = false
+    var trayIconCache: [String: NSImage] = [:]
+    var trafficHistoryCache: [String: [String: Int]]?
+    var trafficHistoryLoadedDayKey: String?
+    var trafficHistoryDirty = false
+    var lastTrafficHistoryFlushTime: TimeInterval = 0
+    static let trafficHistoryFlushInterval: TimeInterval = 30.0
     var navButtons: [MD3SidebarItem] = []
-    let editor = NSTextView()
-    let logs = LogDetailTextView()
+    let editor = ConfigTextStore()
+    var logsStorage: LogDetailTextView?
+    var logs: LogDetailTextView {
+        if let existing = logsStorage { return existing }
+        let created = LogDetailTextView()
+        logsStorage = created
+        return created
+    }
     let ruleSearchField = MD3TextField()
     let customRuleTypePopup = MD3PopUpButton()
     let customRuleStrategyPopup = MD3PopUpButton()
@@ -145,6 +170,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     let nodesModeControl = MD3SegmentedControl()
     let modeStatusLabel = NSTextField(labelWithString: "当前模式：规则")
     let apiStatusLabel = NSTextField(labelWithString: "运行态 API：服务未启动")
+    let activeSubscriptionLabel = NSTextField(labelWithString: "当前生效订阅：无")
     let subscriptionAutoStatusLabel = NSTextField(labelWithString: "订阅自动刷新：每 60 分钟，尚未执行")
     let nodeTestStatusLabel = NSTextField(labelWithString: "节点 URLTest：尚未测试")
     let coreStatusLabel = NSTextField(labelWithString: "sing-box Core：检测中")
@@ -184,7 +210,13 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var connectionsRefreshTimer: Timer?
     var tunRequestHeartbeatTimer: Timer?
     var appliedTunIPv6Egress: Bool?
-    var nextTunIPv6Check: TimeInterval = 0
+    var appliedTunNetworkSignature: TunPhysicalNetworkSignature?
+    var tunObservedNetworkOffline = false
+    var tunNetworkMonitor: TunPhysicalNetworkMonitor?
+    var tunNetworkChangeWorkItem: DispatchWorkItem?
+    var isCheckingTunNetworkChange = false
+    var pendingTunNetworkRecheck = false
+    var nextTunNetworkCheck: TimeInterval = 0
     var tunHealthCheckID = 0
     var isRefreshingConnections = false
     weak var zeroStateView: NSView?
@@ -211,15 +243,15 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     let dnsStrategyPopup = MD3PopUpButton()
     let dnsFakeIPCheckbox = MD3Checkbox(checkboxWithTitle: "启用 Fake-IP", target: nil, action: nil)
     let dnsFakeIPRangeField = MD3TextField()
-    let dnsFakeIPExcludesTextView = NSTextView()
+    var dnsFakeIPExcludesTextView: NSTextView?
     let dnsReadSystemHostsCheckbox = MD3Checkbox(checkboxWithTitle: "读取系统 /etc/hosts", target: nil, action: nil)
-    let dnsCustomHostsTextView = NSTextView()
+    var dnsCustomHostsTextView: NSTextView?
     var dnsApplyWorkItem: DispatchWorkItem?
     let tunStackPopup = MD3PopUpButton()
     let tunMTUField = MD3TextField()
     let tunStrictRouteCheckbox = MD3Checkbox(checkboxWithTitle: "严格路由（防泄漏，可能影响局域网共享）", target: nil, action: nil)
     let tunEINCheckbox = MD3Checkbox(checkboxWithTitle: "端点独立 NAT（对 P2P / 游戏 / 语音友好）", target: nil, action: nil)
-    let tunRouteExcludeTextView = NSTextView()
+    var tunRouteExcludeTextView: NSTextView?
     let tunIncludeIfaceField = MD3TextField()
     let tunExcludeIfaceField = MD3TextField()
     var tunApplyWorkItem: DispatchWorkItem?
@@ -240,7 +272,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     let downloadValueLabel = NSTextField(labelWithString: "0 KB/s")
     var currentUploadSpeed = 0
     var currentDownloadSpeed = 0
-    var lastTrayPresentation: String?
+    var lastTrayPresentation: TrayStatusPresentation?
     var wasTunActiveInThisSession = false
     var wasProxyActiveInThisSession = false
     var lastTrayActiveState: Bool? = nil
@@ -277,8 +309,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     /// IPv6 / 已关闭的短连接（per-connection delta 会漏算 YouTube 那种 QUIC 短流）。
     var prevTrafficTotals: [Int: (upload: Int64, download: Int64)] = [:]
     var connectionRefreshTime: Date = .distantPast
-    var settingsPages: [NSView] = []
-    let settingsTabView = NSView()
+    var lastRunningSpeedSampleTime: Date = .distantPast
+    var lastActiveConnectionCount: Int = 0
+    var pendingHeapReliefWorkItems: [DispatchWorkItem] = []
+    var settingsPages: [NSView?] = []
+    var settingsTabView = NSView()
     let appVersionFooter = MD3AppVersionFooter()
     var latestAppRelease: AppRelease?
     var appUpdateCheckState: AppUpdateCheckState = .notChecked
@@ -286,7 +321,17 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     private weak var toastView: NSView?
     private var pendingStatusRefresh: DispatchWorkItem?
     private var pendingLogRefresh: DispatchWorkItem?
+    private var hasAppliedDockIcon = false
+    private var hasPromptedMissingCore = false
     var logLineCount = 0
+
+    var isConsoleWindowLoaded: Bool {
+        window != nil
+    }
+
+    var isConsoleWindowVisible: Bool {
+        window?.isVisible == true && window?.isMiniaturized == false
+    }
 
     func registerThemeObserver(_ observer: @escaping () -> Void) {
         themeObservers.append(observer)
@@ -297,8 +342,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             observer()
         }
         window?.contentView?.layer?.backgroundColor = MD3.background.cgColor
-        for item in pages.tabViewItems {
+        for item in pages?.tabViewItems ?? [] {
             item.view?.refreshSubviews()
+        }
+        for page in settingsPages.compactMap({ $0 }) where page.superview == nil {
+            page.refreshSubviews()
         }
         window?.contentView?.refreshSubviews()
     }
@@ -311,19 +359,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         self.runtimePortProbe = runtimePortProbe
         self.runtimeCoordinator = runtimeCoordinator
         self.makeRunner = makeRunner
-        let window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: ConsoleLayout.defaultContentSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "TungBox"
-        window.titleVisibility = .hidden
-        window.isReleasedWhenClosed = false
-        window.center()
-        super.init(window: window)
-        consoleWindowDelegate.configure(window)
-        consoleWindowDelegate.onClose = { [weak self] notification in self?.windowWillClose(notification) }
+        super.init(window: nil)
         setup()
     }
 
@@ -342,61 +378,20 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
         // Apply persisted theme
         NSApp.appearance = NSAppearance(named: MD3.isDark ? .darkAqua : .aqua)
-        configureCenteredWindowTitle()
 
-        guard let content = window?.contentView else { return }
-
-        content.wantsLayer = true
-        content.layer?.backgroundColor = MD3.background.cgColor
-        registerThemeObserver { [weak content] in
-            content?.layer?.backgroundColor = MD3.background.cgColor
-        }
-
-        split.translatesAutoresizingMaskIntoConstraints = false
-        content.addSubview(split)
-        let sidebar = split.sidebar
-        let main = split.mainContent
-
-        NSLayoutConstraint.activate([
-            split.leadingAnchor.constraint(equalTo: content.leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: content.trailingAnchor),
-            split.topAnchor.constraint(equalTo: content.topAnchor),
-            split.bottomAnchor.constraint(equalTo: content.bottomAnchor)
-        ])
-
-        setupSidebar(sidebar)
-        setupMain(main)
         setupStatusItem()
         startSubscriptionTimer()
-
-        // Configure profile table in memory since it's no longer on screen
-        table.backgroundColor = .clear
-        table.addTableColumn(NSTableColumn(identifier: NSUserInterfaceItemIdentifier("name")))
-        table.headerView = nil
-        table.delegate = self
-        table.dataSource = self
-        table.rowHeight = 40
-        table.target = self
-        table.action = #selector(tableClicked)
-
-        // Configure editor in memory since it's no longer on screen
-        editor.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.backgroundColor = .clear
-        editor.textColor = MD3.onSurface
-        editor.insertionPointColor = MD3.primary
-        registerThemeObserver { [weak self] in
-            self?.editor.textColor = MD3.onSurface
-            self?.editor.insertionPointColor = MD3.primary
-        }
 
         var loadedFromSubscription = false
         if !subscriptions.isEmpty {
             let savedIndex = UserDefaults.standard.object(forKey: "selectedSubscriptionIndex") as? Int ?? 0
-            let targetIndex = subscriptions.indices.contains(savedIndex) ? savedIndex : 0
+            let savedActiveID = UserDefaults.standard.string(forKey: "activeSubscriptionID").flatMap(UUID.init(uuidString:))
+            let activeIndex = savedActiveID.flatMap { id in subscriptions.firstIndex { $0.id == id } }
+            let targetIndex = activeIndex ?? (subscriptions.indices.contains(savedIndex) ? savedIndex : 0)
             selectedSubscriptionIndex = targetIndex
-            subscriptionTable.reloadData()
+            if loadedTabIndices.contains(3) {
+                subscriptionTable.reloadData()
+            }
 
             let sub = subscriptions[targetIndex]
             subscriptionNameField.stringValue = sub.name
@@ -419,17 +414,248 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         normalizeProxyPreferences()
 
         refreshStatus()
+        checkSingBoxInstall(showAlert: false)
+        refreshSubscriptionBadge()
+        refreshTunServiceStatus()
+        registerSystemWakeObserver()
+        startRuleSetWatching()
+        startSystemHostsWatching()
+    }
 
-        // Apply logo as Application Dock Icon
-        if let logoUrl = AppResources.url(forResource: "logo", withExtension: "png", subdirectory: "Tray"),
-           let logoImage = NSImage(contentsOf: logoUrl) {
-            NSApplication.shared.applicationIconImage = logoImage
+    func ensureConsoleWindowLoaded() {
+        guard window == nil else { return }
+        cancelPendingHeapRelief()
+
+        let consoleWindow = NSWindow(
+            contentRect: NSRect(origin: .zero, size: ConsoleLayout.defaultContentSize),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: true
+        )
+        consoleWindow.title = "TungBox"
+        consoleWindow.titleVisibility = .hidden
+        consoleWindow.isReleasedWhenClosed = false
+        consoleWindow.center()
+        self.window = consoleWindow
+
+        consoleWindowDelegate.configure(consoleWindow)
+        consoleWindowDelegate.onClose = { [weak self] notification in self?.windowWillClose(notification) }
+        consoleWindowDelegate.onDeminiaturize = { [weak self] _ in
+            self?.updateBackgroundAnimationState()
+            self?.refreshVisibleConsoleUI()
+        }
+        configureCenteredWindowTitle()
+
+        let layout = FixedSidebarLayout()
+        let tabView = ConsoleTabView()
+        self.split = layout
+        self.pages = tabView
+
+        guard let content = consoleWindow.contentView else { return }
+        content.wantsLayer = true
+        content.layer?.backgroundColor = MD3.background.cgColor
+        registerThemeObserver { [weak content] in
+            content?.layer?.backgroundColor = MD3.background.cgColor
         }
 
-        checkSingBoxInstall(showAlert: true)
+        layout.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(layout)
+        NSLayoutConstraint.activate([
+            layout.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            layout.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            layout.topAnchor.constraint(equalTo: content.topAnchor),
+            layout.bottomAnchor.constraint(equalTo: content.bottomAnchor)
+        ])
+
+        setupSidebar(layout.sidebar)
+        setupMain(layout.mainContent)
+
+        syncProxyPreferenceControls()
+        refreshModeFromEditor()
+        refreshHomeProfilePopup()
         refreshSubscriptionBadge()
-        registerSystemWakeObserver()
-        startSystemHostsWatching()
+        refreshHomeFeatureStatus()
+        refreshStatus()
+        updateTrafficLabels()
+        syncRealtimeSpeedViews()
+    }
+
+    private func applyDockIconIfNeeded() {
+        guard !hasAppliedDockIcon else { return }
+        hasAppliedDockIcon = true
+        if AppResources.shouldOverrideApplicationIcon(),
+           let logoUrl = AppResources.url(forResource: "logo", withExtension: "png", subdirectory: "Tray"),
+           let logoImage = AppResources.dockIconImage(from: logoUrl) {
+            NSApplication.shared.applicationIconImage = logoImage
+        }
+    }
+
+    func cancelPendingHeapRelief() {
+        for item in pendingHeapReliefWorkItems {
+            item.cancel()
+        }
+        pendingHeapReliefWorkItems.removeAll()
+    }
+
+    func scheduleHeapReliefAfterTeardown() {
+        cancelPendingHeapRelief()
+        guard !isConsoleWindowLoaded, !runtimeCoordinator.state.isTerminating else { return }
+        for delay in [0.15, 1.5] {
+            let item = DispatchWorkItem { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isConsoleWindowLoaded, !self.runtimeCoordinator.state.isTerminating else { return }
+                    DispatchQueue.global(qos: .utility).async {
+                        malloc_zone_pressure_relief(nil, 0)
+                    }
+                }
+            }
+            pendingHeapReliefWorkItems.append(item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+        }
+    }
+
+    func teardownConsoleWindow(matching closingWindow: NSWindow? = nil) {
+        guard let currentWindow = self.window else { return }
+        if let closingWindow {
+            guard currentWindow === closingWindow, !currentWindow.isVisible else { return }
+        }
+        cancelPendingHeapRelief()
+
+        equalizerBarsView.isAnimationEnabled = false
+        stopConnectionsRefreshTimer()
+        pendingLogRefresh?.cancel()
+        pendingLogRefresh = nil
+        ruleSetSearchWorkItem?.cancel()
+        ruleSetSearchWorkItem = nil
+        ruleSetSearchGeneration += 1
+        tunServiceUpdatePromptRetry?.cancel()
+        tunServiceUpdatePromptRetry = nil
+        NetworkReachability.shared.onInterfaceChanged = nil
+        RecentStatusTracker.shared.onItemsUpdated = nil
+        NotificationCenter.default.removeObserver(self, name: NSControl.textDidChangeNotification, object: nil)
+        toastView?.removeFromSuperview()
+        toastView = nil
+        tunServiceUpdateDialog?.dismiss()
+        tunServiceUpdateDialog = nil
+
+        themeObservers.removeAll()
+        loadedTabIndices.removeAll()
+        settingsPages.removeAll()
+        colorSchemeRows.removeAll()
+        navButtons.removeAll()
+        logLevelButtons = nil
+        logSearchField = nil
+        dnsFakeIPExcludesTextView = nil
+        dnsCustomHostsTextView = nil
+        tunRouteExcludeTextView = nil
+        ruleSetRulesTextView = nil
+        customRuleValueLabel = nil
+        customRuleDescLabel = nil
+        customRuleAppPickerButton = nil
+        customRuleValueStack = nil
+        nodeTileActions.removeAll()
+        groupTestActions.removeAll()
+        nextNodeTileTag = 1
+        nodeGroupsViewNeedsRefresh = true
+        ruleRows.removeAll()
+        expandedRuleSetKeys.removeAll()
+        expandedRuleSetTagsByKey.removeAll()
+        expandedRuleSetEntries.removeAll()
+        ruleSetSearchMatches.removeAll()
+        cachedFilteredRuleRows = nil
+        cachedRuleSearchQuery = nil
+        connections.removeAll()
+        prevConnections.removeAll()
+        connectionRefreshTime = .distantPast
+        displayedConnections.removeAll()
+        zeroStateView = nil
+        logsStorage?.setLogText("")
+        logsStorage = nil
+
+        subscriptionTable.dataSource = nil
+        subscriptionTable.delegate = nil
+        subscriptionTable = NSTableView()
+
+        rulesTable.dataSource = nil
+        rulesTable.delegate = nil
+        rulesTable = ControlFriendlyTableView()
+
+        connectionsTable.dataSource = nil
+        connectionsTable.delegate = nil
+        connectionsTable = NSTableView()
+
+        nodeGroupsStack = NSStackView()
+        settingsTabView = NSView()
+        recentStatusStack = NSStackView()
+        trafficTrendChartView = TrafficTrendChartView()
+        uploadWaveChartView = SpeedWaveChartView()
+        downloadWaveChartView = SpeedWaveChartView()
+        trafficDonutChartView = TrafficDonutChartView()
+        memoryRingView = MemoryRingView()
+        equalizerBarsView = EqualizerBarsView()
+
+        resetReusableConsoleControls()
+
+        pages = nil
+        split = nil
+        currentWindow.delegate = nil
+        currentWindow.contentView = nil
+        self.window = nil
+        scheduleHeapReliefAfterTeardown()
+    }
+
+    private func resetReusableConsoleControls() {
+        // Composite controls keep internal init-owned size constraints (`width=52/height=28`, `height=24`);
+        // only detach them and drop cached layer backing images.
+        let compositeControls: [NSView] = [
+            serviceSwitch, tunSwitch,
+            homeSystemProxyRadio, homeTunRadio, settingsSystemProxyRadio, settingsTunRadio,
+            settingsSystemProxyCheckbox, settingsLaunchAtLoginCheckbox, settingsStartSilentlyCheckbox,
+            dnsFakeIPCheckbox, dnsReadSystemHostsCheckbox,
+            tunStrictRouteCheckbox, tunEINCheckbox
+        ]
+        for view in compositeControls {
+            view.removeFromSuperview()
+            view.layer?.contents = nil
+        }
+
+        // Other reused leaf views only hold external self-sizing (`secondItem == nil`) constraints from `make*View()`.
+        let reusableLeafViews: [NSView] = [
+            statusChip, tunStatusChip, modeControl, nodesModeControl, trafficPeriodControl,
+            homeProfileSelectorPopup, trayIconStylePopup, dnsStrategyPopup, tunStackPopup,
+            externalIPRefreshButton, tunServiceToggleButton, tunServiceReinstallButton, tunServiceReloadButton,
+            ruleSearchField, connectionFilterField,
+            ruleSetPrivateURLField, ruleSetCNURLField, ruleSetGeoIPCNURLField, ruleSetGeolocationNotCNURLField,
+            dnsLocalServerField, dnsProxyServerField, dnsFakeIPRangeField,
+            tunMTUField, tunIncludeIfaceField, tunExcludeIfaceField,
+            subscriptionNameField, subscriptionURLField, nodeTestURLField,
+            customRuleTypePopup, customRuleStrategyPopup, customRuleValueField, customRuleNoteField,
+            currentNodeNameLabel, currentNodeAutoBadge, currentNodeDelayLabel,
+            trafficStatsValueLabel, trafficStatsDetailLabel, wifiStatusLabel, externalIPLabel,
+            trafficTotalValueLabel, trafficUploadStatLabel, trafficDownloadStatLabel,
+            donutProxyLabel, donutDirectLabel, donutOtherLabel,
+            donutProxyAmountLabel, donutProxyRatioLabel,
+            donutDirectAmountLabel, donutDirectRatioLabel,
+            donutOtherAmountLabel, donutOtherRatioLabel,
+            memoryValueLabel, recentStatusPill, serviceLabel,
+            modeStatusLabel, apiStatusLabel, activeSubscriptionLabel, subscriptionAutoStatusLabel,
+            nodeTestStatusLabel, coreStatusLabel, logStatusLabel, tunRuntimeStatusLabel,
+            aboutCoreVersionLabel, connectionCountLabel,
+            tunServiceStatusLabel, tunServiceLogLabel,
+            activeNodeLabel, connectionsValueLabel, connectionsDetailLabel,
+            uploadValueLabel, downloadValueLabel, appVersionFooter
+        ]
+        for view in reusableLeafViews {
+            view.removeFromSuperview()
+            let selfExplicit = view.constraints.filter {
+                type(of: $0) == NSLayoutConstraint.self
+                    && ($0.firstItem as AnyObject?) === view
+                    && $0.secondItem == nil
+            }
+            NSLayoutConstraint.deactivate(selfExplicit)
+            view.removeConstraints(selfExplicit)
+            view.layer?.contents = nil
+        }
     }
 
     func scheduleStatusRefreshFromOutput() {
@@ -447,7 +673,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         let workItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.pendingLogRefresh = nil
-            guard self.isLogsPageSelected(), self.window?.isVisible == true else { return }
+            guard self.isLogsPageSelected(), self.isConsoleWindowVisible else { return }
             self.refreshLogDisplay()
             if self.logs.selectedRange().length == 0 { self.logs.scrollToEndOfDocument(nil) }
             self.logStatusLabel.stringValue = "日志：\(self.logLineCount) 行"
@@ -532,6 +758,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     }
 
     func setupMain(_ view: NSView) {
+        guard let pages, let split else { return }
         view.wantsLayer = true
         view.layer?.backgroundColor = MD3.background.cgColor
         registerThemeObserver { [weak view] in
@@ -539,43 +766,37 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         }
 
         pages.tabViewType = .noTabsNoBorder
+        loadedTabIndices = [0]
 
         let dashboardItem = NSTabViewItem(identifier: "dashboard")
         dashboardItem.label = "仪表盘"
         dashboardItem.view = makeHomeView()
         pages.addTabViewItem(dashboardItem)
 
-        let nodesItem = NSTabViewItem(identifier: "nodes")
-        nodesItem.label = "节点"
-        nodesItem.view = makeNodesView()
-        pages.addTabViewItem(nodesItem)
-
-        let rulesItem = NSTabViewItem(identifier: "rules")
-        rulesItem.label = "规则"
-        rulesItem.view = makeRulesView()
-        pages.addTabViewItem(rulesItem)
-
-        let subscriptionItem = NSTabViewItem(identifier: "subscriptions")
-        subscriptionItem.label = "订阅"
-        subscriptionItem.view = makeSubscriptionsView()
-        pages.addTabViewItem(subscriptionItem)
-
-        let connectionsItem = NSTabViewItem(identifier: "connections")
-        connectionsItem.label = "连接"
-        connectionsItem.view = makeConnectionsView()
-        pages.addTabViewItem(connectionsItem)
-
-        let logItem = NSTabViewItem(identifier: "logs")
-        logItem.label = "日志"
-        logItem.view = makeLogsView()
-        pages.addTabViewItem(logItem)
-
-        let settingsItem = NSTabViewItem(identifier: "settings")
-        settingsItem.label = "设置"
-        settingsItem.view = makeSettingsView()
-        pages.addTabViewItem(settingsItem)
+        pages.addDeferredTabViewItem(identifier: "nodes", label: "节点")
+        pages.addDeferredTabViewItem(identifier: "rules", label: "规则")
+        pages.addDeferredTabViewItem(identifier: "subscriptions", label: "订阅")
+        pages.addDeferredTabViewItem(identifier: "connections", label: "连接")
+        pages.addDeferredTabViewItem(identifier: "logs", label: "日志")
+        pages.addDeferredTabViewItem(identifier: "settings", label: "设置")
 
         split.installPages(pages)
+    }
+
+    func ensureTabLoaded(at index: Int) {
+        guard let pages, isConsoleWindowLoaded, !loadedTabIndices.contains(index) else { return }
+        loadedTabIndices.insert(index)
+        let page: NSView
+        switch index {
+        case 1: page = makeNodesView()
+        case 2: page = makeRulesView()
+        case 3: page = makeSubscriptionsView()
+        case 4: page = makeConnectionsView()
+        case 5: page = makeLogsView()
+        case 6: page = makeSettingsView()
+        default: return
+        }
+        pages.installPage(page, at: index)
     }
     @objc func navClicked(_ sender: MD3SidebarItem) {
         selectPage(at: sender.tag)
@@ -613,13 +834,22 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     }
 
     func selectPage(at index: Int) {
-        guard index >= 0, index < pages.numberOfTabViewItems else { return }
+        guard let pages, index >= 0, index < pages.numberOfTabViewItems else { return }
+        ensureTabLoaded(at: index)
         pages.selectTabViewItem(at: index)
         for button in navButtons {
             button.isSelected = (button.tag == index)
         }
+        if index == 1, nodeGroupsViewNeedsRefresh {
+            refreshNodeGroupsView()
+        }
         if index == 2 {
             refreshRuleRowsFromCachesInBackground()
+            if !ruleSearchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                filterRulesClicked()
+            }
+        } else {
+            releaseTransientRuleDisplayCaches()
         }
         if index == 6 {
             checkSingBoxInstall(showAlert: false)
@@ -630,27 +860,31 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             refreshConnections(showErrors: false)
         } else {
             stopConnectionsRefreshTimer()
+            releaseTransientConnectionsDisplay()
         }
         if index == 5 {
             refreshLogDisplay()
+        } else {
+            releaseTransientLogDisplay()
         }
         window?.contentView?.refreshSubviews()
         updateBackgroundAnimationState()
     }
 
     func updateBackgroundAnimationState() {
-        let isHomePage = (pages.selectedTabViewItem?.identifier as? String) == "dashboard"
+        let isHomePage = (pages?.selectedTabViewItem?.identifier as? String) == "dashboard"
         equalizerBarsView.isAnimationEnabled = isHomePage
+            && isConsoleWindowVisible
             && !runtimeCoordinator.state.isTerminating && isProxyRuntimeRunning()
     }
 
     func isConnectionsPageSelected() -> Bool {
-        guard let item = pages.selectedTabViewItem else { return false }
+        guard let pages, let item = pages.selectedTabViewItem else { return false }
         return pages.indexOfTabViewItem(item) == 4
     }
 
     func isLogsPageSelected() -> Bool {
-        guard let item = pages.selectedTabViewItem else { return false }
+        guard let pages, let item = pages.selectedTabViewItem else { return false }
         return pages.indexOfTabViewItem(item) == 5
     }
 
@@ -889,22 +1123,42 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
 extension MainWindowController {
     func windowWillClose(_ notification: Notification) {
+        let closingWindow = notification.object as? NSWindow
         equalizerBarsView.isAnimationEnabled = false
+        stopConnectionsRefreshTimer()
+        NetworkReachability.shared.onInterfaceChanged = nil
+        RecentStatusTracker.shared.onItemsUpdated = nil
+        releaseTransientRuleDisplayCaches()
+        connections.removeAll()
+        prevConnections.removeAll()
+        connectionRefreshTime = .distantPast
+        releaseTransientConnectionsDisplay()
+        releaseTransientLogDisplay()
+        flushTrafficHistoryIfNeeded(force: true)
         NSApp.setActivationPolicy(.accessory)
-        appendLog("[窗口] 控制台已关闭，TungBox 保留在状态栏后台运行。\n")
+        appendLog("[窗口] 控制台已关闭并释放窗口视图，TungBox 保留在状态栏后台运行。\n")
+        DispatchQueue.main.async { [weak self] in
+            self?.teardownConsoleWindow(matching: closingWindow)
+        }
     }
 
     func showConsoleWindow() {
+        ensureConsoleWindowLoaded()
+        applyDockIconIfNeeded()
         NSApp.setActivationPolicy(.regular)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
         window?.orderFrontRegardless()
         refreshTunServiceStatus()
         updateBackgroundAnimationState()
-        refreshConnectionsTable()
+        refreshVisibleConsoleUI()
         NSRunningApplication.current.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
         NSApp.activate(ignoringOtherApps: true)
-        appendLog("[窗口] 已从状态栏恢复控制台。\n")
+        if detectedCoreVersion == "未找到", !hasPromptedMissingCore {
+            hasPromptedMissingCore = true
+            showError(NSError.user("未检测到 sing-box Core。请在 设置 > 基础 > Core 管理 中导入 sing-box，或安装：brew install sing-box"))
+        }
+        appendLog("[窗口] 已从状态栏打开控制台。\n")
     }
 
     func startSystemHostsWatching() {

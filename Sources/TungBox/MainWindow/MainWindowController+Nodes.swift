@@ -106,6 +106,11 @@ extension MainWindowController {
 
     func refreshNodeGroupsView() {
         refreshTrayMenuContents()
+        guard loadedTabIndices.contains(1) else {
+            nodeGroupsViewNeedsRefresh = true
+            return
+        }
+        nodeGroupsViewNeedsRefresh = false
         nodeTileActions.removeAll()
         nextNodeTileTag = 1
         nodeGroupsStack.arrangedSubviews.forEach { view in
@@ -477,7 +482,6 @@ extension MainWindowController {
                         if let index = self.nodes.firstIndex(where: { $0.tag == tag }) { self.nodes[index].delay = result }
                         self.nodeDelayTestState.receivedResult(id: requestID, tag: tag)
                         self.nodeTestStatusLabel.stringValue = self.nodeDelayTestState.statusText
-                        self.nodeTable.reloadData()
                         self.refreshNodeDelayTiles()
                     }
                 }
@@ -534,13 +538,16 @@ extension MainWindowController {
         nodeDelayTestTask = nil
         NodeDelayTestState.clearPendingDelays(in: &nodes)
         nodeTestStatusLabel.stringValue = nodeDelayTestState.statusText
-        nodeTable.reloadData()
         refreshNodeGroupsView()
         appendLog(succeeded ? "[节点] 测速已完成\n" : "[节点] 测速已取消，运行状态或配置已变化\n")
     }
 
     func refreshNodeDelayTiles() {
         refreshTrayMenuContents()
+        guard loadedTabIndices.contains(1) else {
+            nodeGroupsViewNeedsRefresh = true
+            return
+        }
         var delays = Dictionary(nodes.map { ($0.tag, $0.delay) }, uniquingKeysWith: { first, _ in first })
         for group in nodeGroups where ["urltest", "url-test", "fallback"].contains(group.type.lowercased()) {
             let resolved = resolveActiveOutboundForGroup(groupTag: group.tag, proxiesObj: isProxyRuntimeRunning() ? lastProxiesObj : nil).name
@@ -625,24 +632,6 @@ extension MainWindowController {
         selectNode(action.node, inGroup: action.group)
     }
 
-    func selectCurrentNodeInTable() {
-        var targetTag = ""
-        if let config = parseConfigObject(from: editor.string),
-           let outbounds = config["outbounds"] as? [[String: Any]],
-           let selector = outbounds.first(where: { $0["tag"] as? String == TungBoxConfig.tagManual }),
-           let defNode = selector["default"] as? String {
-            targetTag = defNode
-        }
-        if targetTag.isEmpty, let firstNode = nodes.first {
-            targetTag = firstNode.tag
-        }
-        guard !targetTag.isEmpty else { return }
-        if let idx = nodes.firstIndex(where: { $0.tag == targetTag }) {
-            nodeTable.selectRowIndexes(IndexSet(integer: idx), byExtendingSelection: false)
-            nodeTable.scrollRowToVisible(idx)
-        }
-    }
-
     @objc func refreshNodesClicked() {
         refreshNodesFromEditor()
         showToast("节点列表已刷新（\(nodes.count) 个）", style: .info)
@@ -666,10 +655,8 @@ extension MainWindowController {
         }
         nodes = parsed
         nodeGroups = parseNodeGroups(from: editor.string)
-        nodeTable.reloadData()
         populateRuleStrategyPopup()
         refreshNodeGroupsView()
-        selectCurrentNodeInTable()
     }
 
     func activeSelectorAPIPorts() -> [Int] {
@@ -864,7 +851,6 @@ extension MainWindowController {
         }
 
         if updated {
-            nodeTable.reloadData()
             refreshNodeGroupsView()
         }
     }

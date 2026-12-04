@@ -159,6 +159,8 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
     let updatedAtPill = NSView()
     let updatedAtLabel = NSTextField(labelWithString: "")
     let refreshButton = SubscriptionRefreshButton()
+    let switchButton = MD3Button()
+    let activeStatusLabel = CenteredPillLabel(labelWithString: "使用中")
 
     let domainStack = NSStackView()
     let linkIconView = NSImageView()
@@ -190,6 +192,7 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
     }
     var onClick: (() -> Void)?
     var onRefresh: (() -> Void)?
+    var onSwitch: (() -> Void)?
     private var trackingArea: NSTrackingArea?
 
     override init(frame frameRect: NSRect) {
@@ -345,12 +348,34 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         card.addSubview(trafficBox)
         card.addSubview(expireRow)
         card.addSubview(errorLabel)
+        switchButton.title = "切换"
+        switchButton.style = .outlined
+        switchButton.target = self
+        switchButton.action = #selector(switchClicked)
+        switchButton.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(switchButton)
+        activeStatusLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        activeStatusLabel.alignment = .center
+        activeStatusLabel.wantsLayer = true
+        activeStatusLabel.layer?.cornerRadius = 14
+        activeStatusLabel.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(activeStatusLabel)
 
         NSLayoutConstraint.activate([
             card.leadingAnchor.constraint(equalTo: leadingAnchor),
             card.trailingAnchor.constraint(equalTo: trailingAnchor),
             card.topAnchor.constraint(equalTo: topAnchor),
             card.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            switchButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            switchButton.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            switchButton.widthAnchor.constraint(equalToConstant: 76),
+            switchButton.heightAnchor.constraint(equalToConstant: 28),
+
+            activeStatusLabel.leadingAnchor.constraint(equalTo: switchButton.leadingAnchor),
+            activeStatusLabel.trailingAnchor.constraint(equalTo: switchButton.trailingAnchor),
+            activeStatusLabel.topAnchor.constraint(equalTo: switchButton.topAnchor),
+            activeStatusLabel.bottomAnchor.constraint(equalTo: switchButton.bottomAnchor),
 
             // Top Row
             titleLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
@@ -382,7 +407,7 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
             trafficBox.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
             trafficBox.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
             trafficBox.topAnchor.constraint(equalTo: domainStack.bottomAnchor, constant: 12),
-            trafficBox.heightAnchor.constraint(equalToConstant: 68),
+            trafficBox.heightAnchor.constraint(equalToConstant: 56),
 
             trafficHeaderLabel.leadingAnchor.constraint(equalTo: trafficBox.leadingAnchor, constant: 10),
             trafficHeaderLabel.topAnchor.constraint(equalTo: trafficBox.topAnchor, constant: 6),
@@ -415,14 +440,19 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
             expireRow.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
             expireRow.topAnchor.constraint(greaterThanOrEqualTo: trafficBox.bottomAnchor, constant: 9),
             expireRow.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
-            expireRow.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -16),
+            expireRow.trailingAnchor.constraint(lessThanOrEqualTo: switchButton.leadingAnchor, constant: -8),
 
             errorLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
             errorLabel.topAnchor.constraint(equalTo: trafficBox.bottomAnchor, constant: 10),
-            errorLabel.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -16)
+            errorLabel.trailingAnchor.constraint(lessThanOrEqualTo: switchButton.leadingAnchor, constant: -8)
         ])
 
         updateColors()
+    }
+
+    @objc private func switchClicked() {
+        guard switchButton.isEnabled, !switchButton.isHidden else { return }
+        onSwitch?()
     }
 
     @objc private func refreshClicked() {
@@ -461,7 +491,11 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         refreshButton.layer?.removeAnimation(forKey: "spin")
     }
 
-    func configure(with sub: Subscription, selected: Bool) {
+    func configure(with sub: Subscription, selected: Bool, active: Bool = false) {
+        switchButton.title = active ? "使用中" : "切换"
+        switchButton.isEnabled = !active && sub.profileID != nil
+        switchButton.isHidden = active
+        activeStatusLabel.isHidden = !active
         self.isSelected = selected
 
         titleLabel.stringValue = sub.name
@@ -542,6 +576,8 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
 
         updateEdgeGlowBands()
 
+        activeStatusLabel.textColor = MD3.success
+        activeStatusLabel.layer?.backgroundColor = MD3.successContainer.cgColor
         titleLabel.textColor = MD3.onSurface
         domainLabel.textColor = MD3.onSurfaceVariant
         linkIconView.contentTintColor = MD3.onSurfaceVariant
@@ -665,10 +701,11 @@ final class MD3SubscriptionCellView: NSTableCellView, MD3Themeable {
         ])
     }
 
-    func configure(leftSub: Subscription?, leftSelected: Bool, rightSub: Subscription?, rightSelected: Bool, leftClick: (() -> Void)?, rightClick: (() -> Void)?, leftRefresh: (() -> Void)? = nil, rightRefresh: (() -> Void)? = nil) {
+    func configure(leftSub: Subscription?, leftSelected: Bool, rightSub: Subscription?, rightSelected: Bool, leftClick: (() -> Void)?, rightClick: (() -> Void)?, leftRefresh: (() -> Void)? = nil, rightRefresh: (() -> Void)? = nil, leftActive: Bool = false, rightActive: Bool = false, leftSwitch: (() -> Void)? = nil, rightSwitch: (() -> Void)? = nil) {
         if let left = leftSub {
             leftItem.isHidden = false
-            leftItem.configure(with: left, selected: leftSelected)
+            leftItem.configure(with: left, selected: leftSelected, active: leftActive)
+            leftItem.onSwitch = leftSwitch
             leftItem.onClick = leftClick
             leftItem.onRefresh = leftRefresh
         } else {
@@ -677,7 +714,8 @@ final class MD3SubscriptionCellView: NSTableCellView, MD3Themeable {
 
         if let right = rightSub {
             rightItem.isHidden = false
-            rightItem.configure(with: right, selected: rightSelected)
+            rightItem.configure(with: right, selected: rightSelected, active: rightActive)
+            rightItem.onSwitch = rightSwitch
             rightItem.onClick = rightClick
             rightItem.onRefresh = rightRefresh
         } else {

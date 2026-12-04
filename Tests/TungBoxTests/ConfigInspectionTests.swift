@@ -4,11 +4,8 @@ import XCTest
 
 /// 只验证配置展示数据，不创建控制器，不读取本地规则集或执行系统操作。
 final class ConfigInspectionTests: XCTestCase {
-    private func object(_ text: String) throws -> [String: Any] {
-        try XCTUnwrap(ConfigCodec.parseObject(from: text))
-    }
     private func rows(_ text: String, context: ConfigInspection.RuleContext = .init()) throws -> [RuleInfo] {
-        ConfigInspection.ruleRows(in: try object(text), context: context)
+        ConfigInspection.ruleRows(in: try parseJSONObject(text), context: context)
     }
     private func records(_ rows: [RuleInfo]) -> [[String]] {
         rows.filter { !$0.isSection }.map { [$0.id, $0.type, $0.value, $0.strategy, $0.note, $0.count, $0.enabled ? "on" : "off"] }
@@ -157,113 +154,111 @@ final class ConfigInspectionTests: XCTestCase {
         XCTAssertEqual(actual.map(\.id), ["1", "2", "3"])
     }
 
-    func testMissingNodePreservesEnablePreferenceAndReportsCustomRuleError() throws {
-        let config: [String: Any] = ["outbounds": [["tag": "新节点", "type": "trojan"]]]
-        let custom = customRule(strategy: "旧节点")
-        let set = ruleSet("节点已改名", outbound: "旧节点")
-        let error = try XCTUnwrap(RuleRouting.referenceError(type: "LAN", value: "", strategy: set.outbound, config: config))
-        let context = ConfigInspection.RuleContext(customRules: [custom], ruleSets: [.init(ruleSet: set, referenceError: error)])
-        let rows = ConfigInspection.ruleRows(in: config, context: context)
-        let customRow = try XCTUnwrap(rows.first { $0.customRuleID == custom.id })
-        let setRow = try XCTUnwrap(rows.first { $0.ruleSetID == set.id })
-        XCTAssertEqual(customRow.note, error)
+    func testRuleReferenceErrorsPreserveEnabledFlagsAndRestoreWhenFixed() throws {
+        // Missing node keeps enabled flag, reports error, and clears once restored.
+        let customMissing = customRule(strategy: "旧节点")
+        let setMissing = ruleSet("节点已改名", outbound: "旧节点")
+        let missingConfig: [String: Any] = ["outbounds": [["tag": "新节点", "type": "trojan"]]]
+        let missingError = try XCTUnwrap(RuleRouting.referenceError(type: "LAN", value: "", strategy: setMissing.outbound, config: missingConfig))
+        XCTAssertEqual(RuleRouting.outboundReferenceError(strategy: "旧节点", config: [:]), "出站不存在：旧节点")
+
+        let rowsWithMissing = ConfigInspection.ruleRows(
+            in: missingConfig,
+            context: .init(customRules: [customMissing], ruleSets: [.init(ruleSet: setMissing, referenceError: missingError)])
+        )
+        let customRow = try XCTUnwrap(rowsWithMissing.first { $0.customRuleID == customMissing.id })
+        let setRow = try XCTUnwrap(rowsWithMissing.first { $0.ruleSetID == setMissing.id })
+        XCTAssertEqual(customRow.note, missingError)
         XCTAssertTrue(customRow.enabled)
         XCTAssertTrue(setRow.enabled, "引用失效不能伪装成用户已停用")
         for row in [customRow, setRow] {
-            XCTAssertEqual(row.referenceError, error)
-            XCTAssertEqual(row.strategyReferenceError, error)
+            XCTAssertEqual(row.referenceError, missingError)
+            XCTAssertEqual(row.strategyReferenceError, missingError)
             XCTAssertEqual(row.strategy, "旧节点")
         }
 
-        let restoredConfig: [String: Any] = ["outbounds": [["tag": "旧节点", "type": "trojan"]]]
-        let restored = ConfigInspection.ruleRows(in: restoredConfig, context: .init(
-            customRules: [custom], ruleSets: [.init(ruleSet: set, referenceError: nil)]))
-        for row in restored.filter({ $0.customRuleID != nil || $0.ruleSetID != nil }) {
+        let restoredRows = ConfigInspection.ruleRows(
+            in: ["outbounds": [["tag": "旧节点", "type": "trojan"]]],
+            context: .init(customRules: [customMissing], ruleSets: [.init(ruleSet: setMissing, referenceError: nil)])
+        )
+        for row in restoredRows.filter({ $0.customRuleID != nil || $0.ruleSetID != nil }) {
             XCTAssertTrue(row.enabled)
             XCTAssertNil(row.referenceError)
             XCTAssertNil(row.strategyReferenceError)
         }
-    }
 
-    func testMissingReferencesWarnForDisabledRulesWithoutChangingPreference() {
-        let custom = customRule(strategy: "已删除节点", enabled: false)
-        let set = ruleSet("已停用规则集", outbound: "已删除节点", enabled: false)
-        let rows = ConfigInspection.ruleRows(in: [:], context: .init(
-            customRules: [custom], ruleSets: [.init(ruleSet: set, referenceError: nil)]))
-        for row in rows.filter({ $0.customRuleID != nil || $0.ruleSetID != nil }) {
+        // Disabled rules still surface missing-reference warnings without flipping enabled state.
+        let disabledCustom = customRule(strategy: "已删除节点", enabled: false)
+        let disabledSet = ruleSet("已停用规则集", outbound: "已删除节点", enabled: false)
+        let disabledRows = ConfigInspection.ruleRows(
+            in: [:],
+            context: .init(customRules: [disabledCustom], ruleSets: [.init(ruleSet: disabledSet, referenceError: nil)])
+        )
+        for row in disabledRows.filter({ $0.customRuleID != nil || $0.ruleSetID != nil }) {
             XCTAssertFalse(row.enabled)
             XCTAssertNotNil(row.referenceError)
             XCTAssertNotNil(row.strategyReferenceError)
         }
     }
 
-    func testMissingRuleSetReferenceDoesNotMarkValidOutboundAsInvalid() {
+    func testRuleSetAndBuiltInStrategyReferenceValidation() {
+        // Missing RULE-SET reference does not mark a valid outbound as invalid.
         let custom = customRule("RULE-SET", value: "removed", strategy: "有效节点")
-        let config: [String: Any] = ["outbounds": [["tag": "有效节点"]]]
-        let error = RuleRouting.referenceError(type: custom.type, value: custom.value, strategy: custom.strategy, config: config)
+        let validNodeConfig: [String: Any] = ["outbounds": [["tag": "有效节点"]]]
+        let ruleSetError = RuleRouting.referenceError(type: custom.type, value: custom.value, strategy: custom.strategy, config: validNodeConfig)
         let set = ruleSet("丢失规则集引用", outbound: custom.strategy)
-        let rows = ConfigInspection.ruleRows(in: config, context: .init(
-            customRules: [custom], ruleSets: [.init(ruleSet: set, referenceError: error)]))
+        let rows = ConfigInspection.ruleRows(
+            in: validNodeConfig,
+            context: .init(customRules: [custom], ruleSets: [.init(ruleSet: set, referenceError: ruleSetError)])
+        )
         for row in rows.filter({ $0.customRuleID != nil || $0.ruleSetID != nil }) {
             XCTAssertTrue(row.enabled)
             XCTAssertEqual(row.referenceError, "规则集引用不存在：removed")
             XCTAssertNil(row.strategyReferenceError)
         }
-    }
 
-    func testBuiltInStrategiesValidateMappedOutboundTags() {
-        let config: [String: Any] = ["outbounds": [["tag": TungBoxConfig.tagManual], ["tag": TungBoxConfig.tagAuto]]]
+        // Built-in strategies validate against mapped internal outbound tags.
+        let strategyConfig: [String: Any] = ["outbounds": [["tag": TungBoxConfig.tagManual], ["tag": TungBoxConfig.tagAuto]]]
         for strategy in ["DIRECT", "REJECT", "AUTO", "Proxy"] {
-            let custom = customRule(strategy: strategy)
-            let rows = ConfigInspection.ruleRows(in: config, context: .init(customRules: [custom]))
-            let row = rows.first { $0.customRuleID == custom.id }
-            XCTAssertNotNil(row)
-            XCTAssertNil(row?.referenceError)
-            XCTAssertNil(row?.strategyReferenceError)
+            let rule = customRule(strategy: strategy)
+            let row = ConfigInspection.ruleRows(in: strategyConfig, context: .init(customRules: [rule])).first { $0.customRuleID == rule.id }
+            XCTAssertNotNil(row, strategy)
+            XCTAssertNil(row?.referenceError, strategy)
+            XCTAssertNil(row?.strategyReferenceError, strategy)
         }
     }
 
-    func testMissingOutboundMessageDoesNotIncludeSelectionInstruction() {
-        XCTAssertEqual(RuleRouting.outboundReferenceError(strategy: "旧节点", config: [:]), "出站不存在：旧节点")
-    }
+    func testEnableValidationRejectsMissingReferencesAndAcceptsSupportedStrategies() {
+        XCTAssertEqual(RuleRouting.enableError(for: customRule(strategy: "DIRECT"), config: nil), "当前配置不是有效 JSON")
+        XCTAssertEqual(RuleRouting.enableError(for: ruleSet("测试"), config: nil), "当前配置不是有效 JSON")
 
-    func testEnableValidationRejectsRenamedNodeWithoutChangingSavedFlags() {
         for enabled in [true, false] {
             let custom = customRule(strategy: "旧节点", enabled: enabled)
             let set = ruleSet("测试", outbound: "旧节点", enabled: enabled)
-            let config: [String: Any] = ["outbounds": [["tag": "新节点"]]]
-            XCTAssertEqual(RuleRouting.enableError(for: custom, config: config), "出站不存在：旧节点")
-            XCTAssertEqual(RuleRouting.enableError(for: set, config: config), "出站不存在：旧节点")
+            let renamedConfig: [String: Any] = ["outbounds": [["tag": "新节点"]]]
+            XCTAssertEqual(RuleRouting.enableError(for: custom, config: renamedConfig), "出站不存在：旧节点")
+            XCTAssertEqual(RuleRouting.enableError(for: set, config: renamedConfig), "出站不存在：旧节点")
             XCTAssertEqual(custom.enabled, enabled)
             XCTAssertEqual(set.enabled, enabled)
             let restored: [String: Any] = ["outbounds": [["tag": "旧节点"]]]
             XCTAssertNil(RuleRouting.enableError(for: custom, config: restored))
             XCTAssertNil(RuleRouting.enableError(for: set, config: restored))
         }
-    }
 
-    func testEnableValidationRejectsMissingRuleSetWithValidOutbound() {
-        let custom = customRule("RULE-SET", value: "removed", strategy: "有效节点")
-        let set = ruleSet("测试", outbound: "有效节点", rules: [.init(type: "RULE-SET", value: "removed")])
-        let config: [String: Any] = ["outbounds": [["tag": "有效节点"]]]
-        XCTAssertEqual(RuleRouting.enableError(for: custom, config: config), "规则集引用不存在：removed")
-        XCTAssertEqual(RuleRouting.enableError(for: set, config: config), "规则集引用不存在：removed")
-        var restored = config
-        restored["route"] = ["rule_set": [["tag": "removed"]]]
-        XCTAssertNil(RuleRouting.enableError(for: custom, config: restored))
-        XCTAssertNil(RuleRouting.enableError(for: set, config: restored))
-    }
+        let customRuleSet = customRule("RULE-SET", value: "removed", strategy: "有效节点")
+        let setRuleSet = ruleSet("测试", outbound: "有效节点", rules: [.init(type: "RULE-SET", value: "removed")])
+        let validOutboundOnly: [String: Any] = ["outbounds": [["tag": "有效节点"]]]
+        XCTAssertEqual(RuleRouting.enableError(for: customRuleSet, config: validOutboundOnly), "规则集引用不存在：removed")
+        XCTAssertEqual(RuleRouting.enableError(for: setRuleSet, config: validOutboundOnly), "规则集引用不存在：removed")
+        var restoredRuleSet = validOutboundOnly
+        restoredRuleSet["route"] = ["rule_set": [["tag": "removed"]]]
+        XCTAssertNil(RuleRouting.enableError(for: customRuleSet, config: restoredRuleSet))
+        XCTAssertNil(RuleRouting.enableError(for: setRuleSet, config: restoredRuleSet))
 
-    func testEnableValidationRejectsUnreadableConfiguration() {
-        XCTAssertEqual(RuleRouting.enableError(for: customRule(strategy: "DIRECT"), config: nil), "当前配置不是有效 JSON")
-        XCTAssertEqual(RuleRouting.enableError(for: ruleSet("测试"), config: nil), "当前配置不是有效 JSON")
-    }
-
-    func testEnableValidationAcceptsSupportedStrategies() {
-        let config: [String: Any] = ["outbounds": [["tag": TungBoxConfig.tagManual], ["tag": TungBoxConfig.tagAuto], ["tag": "有效节点"]]]
+        let allSupported: [String: Any] = ["outbounds": [["tag": TungBoxConfig.tagManual], ["tag": TungBoxConfig.tagAuto], ["tag": "有效节点"]]]
         for strategy in ["DIRECT", "REJECT", "Proxy", "AUTO", "有效节点"] {
-            XCTAssertNil(RuleRouting.enableError(for: customRule(strategy: strategy), config: config))
-            XCTAssertNil(RuleRouting.enableError(for: ruleSet("测试", outbound: strategy, rules: [.init(type: "DOMAIN", value: "demo.invalid")]), config: config))
+            XCTAssertNil(RuleRouting.enableError(for: customRule(strategy: strategy), config: allSupported))
+            XCTAssertNil(RuleRouting.enableError(for: ruleSet("测试", outbound: strategy, rules: [.init(type: "DOMAIN", value: "demo.invalid")]), config: allSupported))
         }
     }
 
@@ -346,10 +341,101 @@ final class ConfigInspectionTests: XCTestCase {
     }
 
     func testReferencedCacheTagsSkipRouteActionsAndDeduplicateOnlySnapshotReads() throws {
-        let config = try object(#"""
+        let config = try parseJSONObject(#"""
         {"route":{"rules":[{"action":"route","rule_set":"hidden"},{"rule_set":["b","a","b"]},{"rule_set":3},{"rule_set":"c"}]},
          "dns":{"rules":[{"action":"route","rule_set":["a","dns"]},{"rule_set":"b"}]}}
         """#)
         XCTAssertEqual(ConfigInspection.referencedRuleSetTags(in: config), ["b", "a", "c", "dns"])
+    }
+
+    func testCollapsibleRuleSetsStayCompactByDefaultAndTruncateLargeExpansion() throws {
+        let config = try parseJSONObject(#"""
+        {"route":{"rules":[{"rule_set":["geo-a","geo-missing"],"outbound":"direct"}]},
+         "dns":{"rules":[{"rule_set":"geo-a","server":"local"}]}}
+        """#)
+
+        let collapsed = ConfigInspection.ruleRows(
+            in: config,
+            context: .init(
+                availableRuleSetTags: ["geo-a"],
+                ruleSetEntryCounts: ["geo-a": 1500],
+                expandedRuleSetKeys: [],
+                maxExpandedEntriesPerRuleSet: 2
+            )
+        )
+        let ruleSetRows = collapsed.filter { $0.type == "RULE-SET" }
+        XCTAssertEqual(ruleSetRows.map(\.value), ["geo-a", "geo-missing", "geo-a"])
+        XCTAssertEqual(ruleSetRows.map(\.isRuleSetExpanded), [false, false, false])
+        XCTAssertEqual(ruleSetRows.map(\.ruleSetExpansionKey), ["规则集:geo-a", nil, "DNS:geo-a"])
+        XCTAssertEqual(ruleSetRows[0].note, "已缓存（1500 条）· 点击展开")
+        XCTAssertEqual(ruleSetRows[1].note, "等待下载")
+        XCTAssertEqual(ruleSetRows[2].note, "已缓存（1500 条）· 点击展开")
+
+        let entries = (1...5).map { RuleSetEntry(type: "DOMAIN", value: "d\($0).test") }
+        let expanded = ConfigInspection.ruleRows(
+            in: config,
+            context: .init(
+                cachedRuleSetEntries: ["geo-a": entries],
+                availableRuleSetTags: ["geo-a"],
+                ruleSetEntryCounts: ["geo-a": 12],
+                expandedRuleSetKeys: ["规则集:geo-a"],
+                maxExpandedEntriesPerRuleSet: 2
+            )
+        )
+        let expandedHeader = try XCTUnwrap(expanded.first { $0.ruleSetExpansionKey == "规则集:geo-a" })
+        XCTAssertTrue(expandedHeader.isRuleSetExpanded)
+        XCTAssertEqual(expandedHeader.note, "已展开（12 条）· 点击收起")
+        XCTAssertEqual(expanded.filter { $0.type == "DOMAIN" }.map(\.value), ["d1.test", "d2.test"])
+        let truncationRow = try XCTUnwrap(expanded.first { $0.type == "INFO" })
+        XCTAssertEqual(truncationRow.value, "还有 10 条未展开")
+        XCTAssertEqual(truncationRow.note, "请使用上方搜索框检索全部规则")
+        let dnsRow = try XCTUnwrap(expanded.first { $0.ruleSetExpansionKey == "DNS:geo-a" })
+        XCTAssertFalse(dnsRow.isRuleSetExpanded)
+    }
+
+    func testPreviewAndSearchRuleSetEntriesRespectLimitsAndCounts() throws {
+        let json = #"""
+        {"rules":[
+          {"domain":["alpha.test","match-one.test","match-two.test"],
+           "domain_suffix":["suffix.test","match-three.test"],
+           "ip_cidr":["192.0.2.0/24"]}
+        ]}
+        """#
+        let data = Data(json.utf8)
+
+        let preview = ConfigInspection.previewRuleSetEntries(from: data, limit: 2)
+        XCTAssertEqual(preview.totalCount, 6)
+        XCTAssertEqual(preview.entries, [
+            RuleSetEntry(type: "DOMAIN", value: "alpha.test"),
+            RuleSetEntry(type: "DOMAIN", value: "match-one.test")
+        ])
+
+        let limitedSearch = ConfigInspection.searchRuleSetEntries(
+            from: data, tag: "geosite-cn", strategy: "DIRECT", query: "match", limit: 2
+        )
+        XCTAssertTrue(limitedSearch.truncated)
+        XCTAssertEqual(limitedSearch.matches, [
+            RuleSetEntry(type: "DOMAIN", value: "match-one.test"),
+            RuleSetEntry(type: "DOMAIN", value: "match-two.test")
+        ])
+
+        let exactSearch = ConfigInspection.searchRuleSetEntries(
+            from: data, tag: "geosite-cn", strategy: "DIRECT", query: "192.0.2", limit: 5
+        )
+        XCTAssertFalse(exactSearch.truncated)
+        XCTAssertEqual(exactSearch.matches, [RuleSetEntry(type: "IP-CIDR", value: "192.0.2.0/24")])
+
+        let config = try parseJSONObject(#"""
+        {"route":{"rules":[{"action":"route","rule_set":"skip"},{"rule_set":["a","a"],"outbound":"direct"}]},
+         "dns":{"rules":[{"rule_set":"a","server":"local"}]}}
+        """#)
+        let refs = ConfigInspection.ruleSetReferences(in: config)
+        XCTAssertEqual(refs.count, 2)
+        XCTAssertEqual(refs[0].tag, "a")
+        XCTAssertEqual(refs[0].strategy, "DIRECT")
+        XCTAssertEqual(refs[0].notePrefix, "规则集")
+        XCTAssertEqual(refs[1].tag, "a")
+        XCTAssertEqual(refs[1].strategy, "local")
+        XCTAssertEqual(refs[1].notePrefix, "DNS")
     }
 }

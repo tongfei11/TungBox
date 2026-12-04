@@ -15,8 +15,8 @@ enum LogTextViewLayout {
 }
 
 enum SessionLogBuffer {
-    static let maximumCharacters = 200_000
-    static let retainedCharacters = 120_000
+    static let maximumCharacters = 100_000
+    static let retainedCharacters = 60_000
 
     @discardableResult
     static func trim(
@@ -193,7 +193,7 @@ extension MainWindowController {
     }
 
     @objc func refreshLogDisplay() {
-        guard isLogsPageSelected(), window?.isVisible == true else { return }
+        guard loadedTabIndices.contains(5), isLogsPageSelected(), isConsoleWindowVisible else { return }
         let lines = logBuffer.components(separatedBy: .newlines)
         let levels = enabledLogLevels()
         let allLevelsOn = levels.count >= 4
@@ -216,6 +216,11 @@ extension MainWindowController {
             : "显示 \(filtered.count) / \(lines.filter { !$0.isEmpty }.count) 条"
     }
 
+    func releaseTransientLogDisplay() {
+        guard loadedTabIndices.contains(5) else { return }
+        logs.setLogText("")
+    }
+
     private var attachedLogCountLabel: NSTextField? {
         logs.enclosingScrollView?.superview?.subviews
             .first(where: { $0.tag == 9902 }) as? NSTextField
@@ -227,8 +232,10 @@ extension MainWindowController {
         logBuffer = ""
         pendingCoreLog = ""
         logLineCount = 0
-        logs.setLogText("")
-        attachedLogCountLabel?.stringValue = "显示 0 条"
+        if loadedTabIndices.contains(5) {
+            logs.setLogText("")
+            attachedLogCountLabel?.stringValue = "显示 0 条"
+        }
         // Also wipe the on-disk log so "清空" actually frees space — otherwise the
         // file keeps growing and the user has no way to truncate it from the UI.
         try? FileManager.default.removeItem(at: store.appLogURL)
@@ -238,7 +245,7 @@ extension MainWindowController {
     }
 
     @objc func copyLogsClicked() {
-        let text = logs.copyableText
+        let text = loadedTabIndices.contains(5) ? logs.copyableText : logBuffer
         guard !text.isEmpty else {
             showToast("日志为空", style: .warning)
             return

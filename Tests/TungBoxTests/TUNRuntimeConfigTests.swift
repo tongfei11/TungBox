@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import XCTest
 @testable import TungBox
 
@@ -13,7 +14,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
         let prepared = builder.prepare(source)
         let bound = builder.bindPhysicalInterface(nil, in: prepared.config)
         let output = builder.finish(bound.config, resolvedAddresses: [:])
-        let config = try object(output.text.get())
+        let config = try parseJSONObject(output.text.get())
         let route = try dictionary(config, "route")
         let rules = try XCTUnwrap(route["rules"] as? [[String: Any]])
         XCTAssertEqual(rules.last?["clash_mode"] as? String, "Rule")
@@ -49,9 +50,6 @@ final class TUNRuntimeConfigTests: XCTestCase {
         return .init(config: output.config,
                      diagnostics: prepared.diagnostics + bound.diagnostics + output.diagnostics)
     }
-    private func object(_ text: String) throws -> [String: Any] {
-        try XCTUnwrap(ConfigCodec.parseObject(from: text))
-    }
     private func dictionary(_ config: [String: Any], _ key: String) throws -> [String: Any] {
         try XCTUnwrap(config[key] as? [String: Any])
     }
@@ -64,7 +62,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
     }
 
     func testDaemonSeparatesListenersAndKeepsModesAndUnknownFields() throws {
-        let source = try object(#"""
+        let source = try parseJSONObject(#"""
         {"future":{"order":[2,1]},"log":{"level":"debug","future":true},
          "inbounds":[{"type":"mixed","tag":"local"},{"type":"HTTP"},{"type":"socks"},
                      {"type":"TUN","tag":"old"},{"type":"redirect","tag":"keep"},{"tag":"unknown"}],
@@ -179,7 +177,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
     }
 
     func testRouteExclusionsPreserveExistingIPv6OrderAndDuplicates() throws {
-        let source = try object(#"""
+        let source = try parseJSONObject(#"""
         {"dns":{"strategy":"ipv4_only","servers":[{"server":"9.9.9.9"},{"server":"8.8.8.8"},
                    {"server":"10.1.1.1"},{"server":"2001:4860:4860::8888"}]},
          "outbounds":[{"type":"trojan","tag":"literal","server":" [11.12.13.14] "},
@@ -219,7 +217,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
     }
 
     func testPrefetchAndImmediateResolutionRetainDifferentHostSelection() throws {
-        let source = try object(#"""
+        let source = try parseJSONObject(#"""
         {"outbounds":[{"type":"selector","server":"virtual.test"},{"type":"trojan","server":"node.test"},
                       {"type":"trojan","server":"node.test"},{"server":""},{"server":"[8.8.8.8]"},
                       {"type":"dns","server":"dns.test"},{"type":"fallback","server":"fallback.test"},
@@ -260,7 +258,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
     }
 
     func testDisableRemovesOnlyTunRoutingAndOwnedCachePath() throws {
-        let source = try object(#"""
+        let source = try parseJSONObject(#"""
         {"inbounds":[{"type":"TUN"},{"type":"mixed","tag":"local"}],"log":{"level":"debug"},
          "outbounds":[{"tag":"node","bind_interface":"en0"}],
          "route":{"default_interface":"en0","auto_detect_interface":true,"final":"node","future":true},
@@ -317,7 +315,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
     }
 
     func testRepeatedBuildsDoNotAccumulateInboundsRulesOrExclusions() throws {
-        let source = try object(#"""
+        let source = try parseJSONObject(#"""
         {"outbounds":[{"type":"trojan","tag":"node","server":"node.test"},{"type":"direct","tag":"direct","future":true}],
          "experimental":{"clash_api":{"default_mode":"Global"}},"dns":{"strategy":"prefer_ipv4"}}
         """#)
@@ -347,15 +345,8 @@ final class TUNRuntimeConfigTests: XCTestCase {
         XCTAssertEqual(again.diagnostics.first, "[TUN] 原始配置已有 direct outbound\n")
     }
 
-    private func withIsolatedDefaults(_ body: (UserDefaults) throws -> Void) throws {
-        let name = "TungBoxTests.TUNSettings.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
-        defer { defaults.removePersistentDomain(forName: name) }
-        try body(defaults)
-    }
-
     func testSettingsSnapshotKeepsDefaultsAndInvalidValueFallbacks() throws {
-        try withIsolatedDefaults { defaults in
+        try withIsolatedDefaults(prefix: "TungBoxTests.TUNSettings") { defaults, _ in
             XCTAssertEqual(TUNConfig.snapshot(from: defaults), .init())
             defaults.set("unknown", forKey: "tunStack")
             defaults.set(-100, forKey: "tunMTU")
@@ -371,7 +362,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
     }
 
     func testSettingsSnapshotPreservesExplicitEmptyAndUncleanedArrays() throws {
-        try withIsolatedDefaults { defaults in
+        try withIsolatedDefaults(prefix: "TungBoxTests.TUNSettings") { defaults, _ in
             defaults.set("system", forKey: "tunStack")
             defaults.set(1500, forKey: "tunMTU")
             defaults.set(true, forKey: "tunStrictRoute")
@@ -391,7 +382,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
     }
 
     func testCapturedSettingsRemainStableAfterPreferencesChange() throws {
-        try withIsolatedDefaults { defaults in
+        try withIsolatedDefaults(prefix: "TungBoxTests.TUNSettings") { defaults, _ in
             defaults.set("gvisor", forKey: "tunStack")
             defaults.set(1400, forKey: "tunMTU")
             defaults.set(["fc00::/7"], forKey: "tunRouteExclude")
@@ -434,7 +425,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
         let bound = builder.bindPhysicalInterface(nil, in: prepared.config)
         let output = builder.finish(bound.config, resolvedAddresses: [:])
         let text = try output.text.get()
-        let reparsed = try object(text)
+        let reparsed = try parseJSONObject(text)
         XCTAssertTrue(NSDictionary(dictionary: output.config).isEqual(to: reparsed))
         XCTAssertEqual(output.diagnostics, [
             "[TUN] 已排除 DNS/节点上游地址 10 个，避免代理握手被 TUN 捕获\n",
@@ -472,5 +463,217 @@ final class TUNRuntimeConfigTests: XCTestCase {
         XCTAssertEqual(resultTun["address"] as? [String], ["198.19.2.1/30"])
         XCTAssertEqual(resultTun["interface_name"] as? String, "utun99")
         XCTAssertEqual(resultTun["auto_route"] as? Bool, true)
+    }
+
+    // MARK: - DNS Address Plan & Fake-IP Compatibility
+
+    func testDNSAddressDerivationMatchesInstalledServiceAndStaysInSubnet() throws {
+        let builder = builder(fallback: "direct")
+        let config = builder.prepare(["dns": ["servers": [["type": "fakeip", "tag": "fake",
+            "inet4_range": "198.18.0.0/15", "inet6_range": "2001:2::/48"]]]]).config
+        let inbound = try tun(config)
+        let prefix = try XCTUnwrap((inbound["address"] as? [String])?.first)
+        let address = String(prefix.split(separator: "/")[0])
+        XCTAssertEqual(TUNAddressPlan.dnsAddress(after: address), TunServiceManager.tunDNSIPv4Address)
+        XCTAssertEqual(TunServiceManager.tunDNSIPv4Address, "198.19.0.2")
+        XCTAssertEqual(inbound["auto_route"] as? Bool, true)
+        XCTAssertNil(inbound["dns_address"])
+        XCTAssertNotEqual(inbound["dns_mode"] as? String, "disabled")
+
+        XCTAssertEqual(TUNAddressPlan.dnsAddress(after: "198.19.2.1"), "198.19.2.2")
+        XCTAssertNil(TUNAddressPlan.dnsAddress(after: "198.19.0.255"))
+        XCTAssertNil(TUNAddressPlan.dnsAddress(after: "999.19.0.1"))
+        XCTAssertNil(TUNAddressPlan.dnsAddress(after: "198.19.0"))
+    }
+
+    private func buildFakeIP(pool: String?, legacy: Bool = false) throws -> [String: Any] {
+        var fake: [String: Any] = ["inet4_range": "198.18.0.0/15"]
+        if let pool { fake["inet6_range"] = pool }
+        let dns: [String: Any] = if legacy {
+            ["fakeip": fake.merging(["enabled": true]) { $1 }]
+        } else {
+            ["servers": [fake.merging(["type": "fakeip", "tag": "dns-fakeip"]) { $1 }]]
+        }
+        let compatBuilder = TUNRuntimeConfigBuilder(
+            settings: .init(), device: device, fallbackProxyTag: "direct",
+            cachePath: cachePath, clashAPIPort: 9091, clashAPISecret: secret
+        )
+        let prepared = compatBuilder.prepare(["dns": dns, "outbounds": [["type": "direct", "tag": "direct"]]])
+        let bound = compatBuilder.bindPhysicalInterface(nil, in: prepared.config)
+        let output = compatBuilder.finish(bound.config, resolvedAddresses: [:])
+        return try parseJSONObject(output.text.get())
+    }
+
+    private func containsIPv6(_ address: String, cidr: String) -> Bool {
+        let parts = cidr.split(separator: "/")
+        guard parts.count == 2, let bits = Int(parts[1]), (0...128).contains(bits),
+              let prefix = IPv6Address(String(parts[0]))?.rawValue,
+              let value = IPv6Address(address)?.rawValue else { return false }
+        return (0..<bits).allSatisfy { bit in
+            let mask = UInt8(1 << (7 - bit % 8))
+            return prefix[bit / 8] & mask == value[bit / 8] & mask
+        }
+    }
+
+    func testLegacyFakeIPv6PoolAvoidsPrivateExclusionsAndCustomOrIPv4PoolsBehaveCorrectly() throws {
+        for legacy in [false, true] {
+            let config = try buildFakeIP(pool: "fc00::/18", legacy: legacy)
+            let dns = try dictionary(config, "dns")
+            let pool = legacy ? (dns["fakeip"] as? [String: Any])?["inet6_range"] as? String
+                : ((dns["servers"] as? [[String: Any]])?.first)?["inet6_range"] as? String
+            XCTAssertEqual(pool, "2001:2::/48")
+            let inbound = try tun(config)
+            XCTAssertTrue((inbound["address"] as? [String] ?? []).contains { $0.contains(":") })
+            let excludes = inbound["route_exclude_address"] as? [String] ?? []
+            XCTAssertTrue(excludes.contains("fc00::/7"), "保留真实局域网 IPv6 的旁路")
+            XCTAssertFalse(excludes.contains { containsIPv6("2001:2::1", cidr: $0) })
+            let cache = try dictionary(dictionary(config, "experimental"), "cache_file")
+            XCTAssertEqual(cache["store_fakeip"] as? Bool, true)
+            XCTAssertEqual(cache["path"] as? String, cachePath)
+        }
+
+        let customConfig = try buildFakeIP(pool: "2001:db8:1234::/48")
+        let servers = (customConfig["dns"] as? [String: Any])?["servers"] as? [[String: Any]]
+        XCTAssertEqual(servers?.first?["inet6_range"] as? String, "2001:db8:1234::/48")
+        XCTAssertEqual((try tun(customConfig)["address"] as? [String])?.count, 2)
+
+        let ipv4Only = try buildFakeIP(pool: nil)
+        XCTAssertEqual(try tun(ipv4Only)["address"] as? [String], ["198.19.0.1/30"])
+        let ipv4Cache = try dictionary(dictionary(ipv4Only, "experimental"), "cache_file")
+        XCTAssertEqual(ipv4Cache["store_fakeip"] as? Bool, true)
+    }
+
+    // MARK: - IPv6 Egress Policy
+
+    func testOrdinaryProxyUsesPhysicalIPv4WithoutChangingRemoteExitOrSavedConfig() throws {
+        let source: [String: Any] = [
+            "inbounds": [["type": "mixed", "listen": "127.0.0.1", "listen_port": 17890]],
+            "dns": ["strategy": "prefer_ipv4", "servers": [["type": "local", "tag": "dns-local"]]],
+            "route": ["default_domain_resolver": "dns-local"],
+            "outbounds": [
+                ["type": "trojan", "tag": "dual-stack", "server": "node.example", "server_port": 443],
+                ["type": "trojan", "tag": "ipv6-explicit", "server": "2001:db8::1", "server_port": 443,
+                 "domain_resolver": ["server": "dns-local", "strategy": "ipv6_only"]]
+            ]
+        ]
+        let before = try ConfigCodec.render(source)
+        let runtime = TUNIPv6Egress.applying(to: source, supportsIPv6: false)
+        let resolver = (runtime["route"] as? [String: Any])?["default_domain_resolver"] as? [String: String]
+        XCTAssertEqual(resolver, ["server": "dns-local", "strategy": "ipv4_only"])
+        XCTAssertEqual(try ConfigCodec.render(["outbounds": runtime["outbounds"]!]),
+                       try ConfigCodec.render(["outbounds": source["outbounds"]!]))
+        XCTAssertEqual((runtime["inbounds"] as? [[String: Any]])?.first?["type"] as? String, "mixed")
+        XCTAssertEqual((runtime["dns"] as? [String: Any])?["strategy"] as? String, "prefer_ipv4")
+        XCTAssertEqual(try ConfigCodec.render(source), before)
+    }
+
+    func testLocalAAAAFilterCoexistsWithFakeIPQueryRulesInActualCore() throws {
+        guard let core = ProcessInfo.processInfo.environment["TUNGBOX_TEST_CORE"] else {
+            throw XCTSkip("设置 TUNGBOX_TEST_CORE 可运行隔离的 Core 配置校验")
+        }
+        let source: [String: Any] = [
+            "dns": ["strategy": "prefer_ipv4", "servers": [
+                ["type": "udp", "tag": "dns-local", "server": "127.0.0.1", "server_port": 15353],
+                ["type": "fakeip", "tag": "dns-fakeip", "inet4_range": "198.18.0.0/15", "inet6_range": "2001:2::/48"]
+            ], "rules": [
+                ["rule_set": ["geosite-cn", "geosite-private"], "server": "dns-local"],
+                ["domain_suffix": "local", "server": "dns-local"],
+                ["domain_suffix": "fake.test", "query_type": ["A", "AAAA"], "server": "dns-fakeip"]
+            ], "final": "dns-local"],
+            "route": ["default_domain_resolver": "dns-local", "rule_set": [
+                ["type": "inline", "tag": "geosite-cn", "rules": [["domain_suffix": ["qq.com", "qpic.cn"]]]],
+                ["type": "inline", "tag": "geosite-private", "rules": [["domain_suffix": "lan"]]]
+            ]],
+            "outbounds": [["type": "direct", "tag": "direct"]]
+        ]
+        let config = TUNIPv6Egress.applying(to: source, supportsIPv6: false)
+        try withTemporaryDirectory(prefix: "TungBox-CoreDNS") { directory in
+            let url = directory.appendingPathComponent("config.json")
+            try ConfigCodec.render(config).write(to: url, atomically: true, encoding: .utf8)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: core)
+            process.arguments = ["check", "-c", url.path]
+            // Do not let deprecated-option escape hatches hide an invalid config.
+            process.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ENABLE_DEPRECATED_") }
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            process.standardError = pipe
+            try process.run()
+            let output = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, String(decoding: output, as: UTF8.self))
+        }
+    }
+
+    func testPhysicalIPv6RequiresBothGlobalAddressAndMatchingRoute() {
+        let linkLocal = "en5: flags=8863\n\tinet6 fe80::1%en5 prefixlen 64\n\tinet 192.0.2.2 netmask 0xffffff00"
+        let global = linkLocal + "\n\tinet6 2001:db8::2 prefixlen 64 autoconf secured"
+        let route = "destination: default\ninterface: en5\nflags: <UP,GATEWAY>"
+        XCTAssertEqual(TUNIPv6Egress.availability(interface: "en5", ifconfig: linkLocal, route: route), false)
+        XCTAssertEqual(TUNIPv6Egress.availability(interface: "en5", ifconfig: global, route: route), true)
+        XCTAssertEqual(TUNIPv6Egress.availability(interface: "en5", ifconfig: global, route: "interface: utun29"), false)
+        XCTAssertEqual(TUNIPv6Egress.availability(interface: "en5", ifconfig: global + " tentative", route: route), false)
+        XCTAssertNil(TUNIPv6Egress.availability(interface: "en5", ifconfig: "", route: route))
+        XCTAssertNil(TUNIPv6Egress.availability(interface: "en5", ifconfig: global, route: ""))
+    }
+
+    func testIPv4PhysicalNetworkRestrictsLocalDNSButKeepsProxyAndFakeIPv6() throws {
+        let source: [String: Any] = [
+            "dns": ["strategy": "prefer_ipv4", "rules": [
+                ["domain_suffix": ["qq.com", "qpic.cn"], "server": "dns-local"],
+                ["query_type": ["A", "AAAA"], "server": "dns-fakeip"],
+                ["domain_suffix": "proxy.test", "server": "dns-proxy", "strategy": "prefer_ipv6"]
+            ], "servers": [["type": "udp", "tag": "dns-local", "server": "192.0.2.53"],
+                            ["type": "https", "tag": "dns-proxy", "server": "192.0.2.54"],
+                            ["type": "fakeip", "tag": "dns-fakeip", "inet6_range": "2001:2::/48"]]],
+            "route": ["default_domain_resolver": "dns-local", "rules": [["outbound": "direct"]]],
+            "outbounds": [["type": "direct", "tag": "direct"]]
+        ]
+        let original = try ConfigCodec.render(source)
+        let compatBuilder = TUNRuntimeConfigBuilder(
+            settings: .init(), device: device, fallbackProxyTag: "direct",
+            cachePath: cachePath, clashAPIPort: 9091, clashAPISecret: "fixture"
+        )
+        let prepared = compatBuilder.prepare(source)
+        let bound = compatBuilder.bindPhysicalInterface("en5", supportsIPv6: false, in: prepared.config)
+        let result = compatBuilder.finish(bound.config, resolvedAddresses: [:])
+        _ = try result.text.get()
+        let dns = try dictionary(result.config, "dns")
+        let rules = try XCTUnwrap(dns["rules"] as? [[String: Any]])
+        XCTAssertEqual(rules[0]["action"] as? String, "predefined")
+        XCTAssertEqual(rules[0]["rcode"] as? String, "NOERROR")
+        let conditions = try XCTUnwrap(rules[0]["rules"] as? [[String: Any]])
+        XCTAssertEqual(conditions[0]["domain_suffix"] as? [String], ["qq.com", "qpic.cn"])
+        XCTAssertNil(conditions[0]["server"])
+        XCTAssertEqual(conditions[1]["query_type"] as? String, "AAAA")
+        XCTAssertEqual(rules[1]["server"] as? String, "dns-local")
+        XCTAssertNil(rules[1]["strategy"])
+        XCTAssertEqual(rules[2]["server"] as? String, "dns-fakeip")
+        XCTAssertEqual(rules[3]["strategy"] as? String, "prefer_ipv6")
+        XCTAssertEqual(dns["strategy"] as? String, "prefer_ipv4")
+        let route = try dictionary(result.config, "route")
+        XCTAssertEqual(route["default_domain_resolver"] as? [String: String], ["server": "dns-local", "strategy": "ipv4_only"])
+        let direct = try XCTUnwrap(outbounds(result.config).first { $0["tag"] as? String == "direct" })
+        XCTAssertEqual(direct["domain_resolver"] as? [String: String], ["server": "dns-local", "strategy": "ipv4_only"])
+        let inbound = try XCTUnwrap((result.config["inbounds"] as? [[String: Any]])?.first)
+        XCTAssertTrue((inbound["address"] as? [String] ?? []).contains(FakeIPRoutingConfig.interfaceIPv6Prefix))
+        XCTAssertEqual(try ConfigCodec.render(source), original)
+        XCTAssertEqual(try ConfigCodec.render(TUNIPv6Egress.applying(to: bound.config, supportsIPv6: false)),
+                       try ConfigCodec.render(bound.config))
+    }
+
+    func testDualStackUnknownAndExplicitIPv6OnlyKeepUserChoice() throws {
+        for capability: Bool? in [true, nil] {
+            let source: [String: Any] = ["dns": ["strategy": "prefer_ipv6", "rules": [["server": "dns-local"]]]]
+            XCTAssertEqual(try ConfigCodec.render(TUNIPv6Egress.applying(to: source, supportsIPv6: capability)),
+                           try ConfigCodec.render(source))
+        }
+        let explicit: [String: Any] = ["dns": ["strategy": "ipv6_only", "rules": [["server": "dns-local"]]]]
+        XCTAssertEqual(try ConfigCodec.render(TUNIPv6Egress.applying(to: explicit, supportsIPv6: false)),
+                       try ConfigCodec.render(explicit))
+        let source: [String: Any] = ["dns": ["rules": [["server": "dns-local", "strategy": "ipv6_only"]]],
+            "route": ["default_domain_resolver": ["server": "dns-local", "strategy": "ipv6_only", "timeout": "2s"]]]
+        XCTAssertEqual(try ConfigCodec.render(TUNIPv6Egress.applying(to: source, supportsIPv6: false)),
+                       try ConfigCodec.render(source))
     }
 }

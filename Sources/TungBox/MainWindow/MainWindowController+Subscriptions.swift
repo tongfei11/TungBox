@@ -29,7 +29,12 @@ extension MainWindowController {
             subtitle?.textColor = MD3.onSurfaceVariant
         }
 
-        let headerStack = NSStackView(views: [title, subtitle])
+        activeSubscriptionLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        activeSubscriptionLabel.textColor = MD3.primary
+        activeSubscriptionLabel.lineBreakMode = .byTruncatingTail
+        activeSubscriptionLabel.maximumNumberOfLines = 1
+        registerThemeObserver { [weak self] in self?.activeSubscriptionLabel.textColor = MD3.primary }
+        let headerStack = NSStackView(views: [title, subtitle, activeSubscriptionLabel])
         headerStack.orientation = .vertical
         headerStack.alignment = .leading
         headerStack.spacing = 3
@@ -101,7 +106,7 @@ extension MainWindowController {
         subscriptionTable.delegate = self
         subscriptionTable.dataSource = self
         subscriptionTable.intercellSpacing = NSSize(width: 0, height: 12)
-        subscriptionTable.rowHeight = 200
+        subscriptionTable.rowHeight = 168
         scroll.documentView = subscriptionTable
         subscriptionTable.sizeLastColumnToFit()
 
@@ -112,6 +117,7 @@ extension MainWindowController {
         NSLayoutConstraint.activate([
             headerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
             headerStack.topAnchor.constraint(equalTo: view.topAnchor, constant: 28),
+            headerStack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
 
             buttons.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             buttons.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
@@ -132,6 +138,7 @@ extension MainWindowController {
             emptyLabel.widthAnchor.constraint(lessThanOrEqualTo: scroll.widthAnchor, constant: -32)
         ])
 
+        subscriptionTable.reloadData()
         refreshSubscriptionEmptyState()
         return view
     }
@@ -151,7 +158,12 @@ extension MainWindowController {
         return label
     }
 
+    func refreshActiveSubscriptionDescription() {
+        activeSubscriptionLabel.stringValue = currentSubscription().map { "当前生效订阅：\($0.name)" } ?? "当前生效订阅：无"
+    }
+
     func refreshSubscriptionEmptyState() {
+        refreshActiveSubscriptionDescription()
         zeroStateView?.isHidden = !subscriptions.isEmpty
         subscriptionTable.isHidden = subscriptions.isEmpty
     }
@@ -210,18 +222,45 @@ extension MainWindowController {
                 return
             }
 
-            let subscription = Subscription(
-                id: UUID(),
-                name: name,
-                url: url,
-                profileID: nil,
-                updatedAt: nil
-            )
-            self.subscriptions.append(subscription)
-            self.store.saveSubscriptions(self.subscriptions)
-            self.selectSubscription(at: self.subscriptions.count - 1)
-            self.refreshSubscription(at: self.subscriptions.count - 1)
-            dialog?.dismiss()
+            guard let dialog, !dialog.isProcessing else { return }
+            dialog.setProcessing(true, message: "正在检查订阅和可用节点，请稍候…")
+            nameField?.isEnabled = false
+            urlField?.isEnabled = false
+            DispatchQueue.global(qos: .userInitiated).async { [weak self, weak dialog, weak nameField, weak urlField] in
+                let result = Result { try SubscriptionImporter.prepareAddition(urlString: url, profileName: name) }
+                DispatchQueue.main.async { [weak self, weak dialog, weak nameField, weak urlField] in
+                    guard let self, let dialog, !dialog.isDismissed else { return }
+                    @MainActor func showFailure(_ message: String) {
+                        dialog.setProcessing(false, message: message)
+                        nameField?.isEnabled = true
+                        urlField?.isEnabled = true
+                    }
+                    switch result {
+                    case .failure:
+                        // Keep remote response previews and credentials out of the dialog.
+                        showFailure("未能获取可用节点，请检查订阅地址或稍后重试。")
+                    case .success(let prepared):
+                        let subscription = Subscription(
+                            id: UUID(), name: name, url: url, profileID: nil, updatedAt: nil
+                        )
+                        var validated = subscription
+                        validated.upload = prepared.info.upload
+                        validated.download = prepared.info.download
+                        validated.total = prepared.info.total
+                        validated.expiresAt = prepared.info.expiresAt
+                        // applySubscriptionConfig persists only after all config files are written.
+                        self.subscriptions.append(validated)
+                        guard self.applySubscriptionConfig(prepared.config, for: subscription.id) else {
+                            self.subscriptions.removeAll { $0.id == subscription.id }
+                            showFailure("订阅配置保存失败，请重试。")
+                            return
+                        }
+                        self.appendLog("[订阅] 添加前检查通过，使用「\(prepared.userAgent)」获得 \(prepared.nodeCount) 个可用节点\n")
+                        self.selectSubscription(at: self.subscriptions.count - 1)
+                        dialog.dismiss()
+                    }
+                }
+            }
         }
         
         dialog.onCancel = { [weak dialog] in
@@ -327,6 +366,7 @@ extension MainWindowController {
 
     @objc func deleteSubscriptionClicked() {
         guard let index = selectedSubscriptionIndex, subscriptions.indices.contains(index) else { return }
+        let activeID = currentSubscription()?.id
         let removed = subscriptions[index]
         subscriptionRefreshTracker.invalidate(subscriptionID: removed.id)
         do {
@@ -343,38 +383,59 @@ extension MainWindowController {
         store.saveCustomRules(customRules)
         let name = subscriptions[index].name
         subscriptions.remove(at: index)
-        selectSubscription(at: nil)
         store.saveSubscriptions(subscriptions)
+        let target = SubscriptionSelection.index(
+            activeID: activeID, subscriptions: subscriptions, profileIDs: Set(profiles.map(\.id))
+        )
+        activateSubscription(at: target)
         showToast("订阅「\(name)」已删除", style: .info)
     }
 
+    /// Selection only updates the management target; it never changes the active profile.
     func selectSubscription(at index: Int?) {
+        if let index, !subscriptions.indices.contains(index) { return }
+        selectedSubscriptionIndex = index
+        subscriptionNameField.stringValue = index.map { subscriptions[$0].name } ?? ""
+        subscriptionURLField.stringValue = index.map { subscriptions[$0].url } ?? ""
+        subscriptionTable.reloadData()
+    }
+
+    func activateSubscription(at index: Int?) {
         guard let index = index else {
             selectedSubscriptionIndex = nil
             subscriptionNameField.stringValue = ""
             subscriptionURLField.stringValue = ""
-            nodes = []
-            nodeTable.reloadData()
+            selectedIndex = nil
+            UserDefaults.standard.removeObject(forKey: "activeSubscriptionID")
+            editor.string = ""
+            refreshNodesFromEditor()
+            refreshRulesFromEditor()
+            if isSystemProxyEnabled || isTunEnabled {
+                isSystemProxyEnabled = false
+                isTunEnabled = false
+                UserDefaults.standard.set(false, forKey: "systemProxyEnabled")
+                UserDefaults.standard.set(false, forKey: "tunEnabled")
+                syncProxyPreferenceControls()
+                reconcileRuntime(reason: "已无生效订阅")
+            }
             subscriptionTable.reloadData()
             refreshSubscriptionEmptyState()
             refreshSubscriptionBadge()
             return
         }
         guard subscriptions.indices.contains(index) else { return }
-        let switchingProfile = subscriptions[index].profileID != currentSubscription()?.profileID
+        guard let profileID = subscriptions[index].profileID,
+              let profileIndex = profiles.firstIndex(where: { $0.id == profileID }) else {
+            showToast("请先刷新订阅，获得可用节点后再切换", style: .warning)
+            return
+        }
+        let switchingProfile = selectedIndex != profileIndex
         selectedSubscriptionIndex = index
         let subscription = subscriptions[index]
         subscriptionNameField.stringValue = subscription.name
         subscriptionURLField.stringValue = subscription.url
 
-        // Load associated profile
-        if let profileID = subscription.profileID,
-           let profileIndex = profiles.firstIndex(where: { $0.id == profileID }) {
-            selectProfile(at: profileIndex)
-        } else {
-            nodes = []
-            nodeTable.reloadData()
-        }
+        selectProfile(at: profileIndex)
         subscriptionTable.reloadData()
         refreshSubscriptionEmptyState()
         refreshSubscriptionBadge()
@@ -405,7 +466,6 @@ extension MainWindowController {
         profiles.append(profile)
         try? content.write(to: store.configURL(for: profile), atomically: true, encoding: .utf8)
         store.saveProfiles(profiles)
-        table.reloadData()
         selectProfile(at: profiles.count - 1)
     }
 
@@ -559,16 +619,17 @@ extension MainWindowController {
         if shouldReload { reloadRuntimeAfterSubscriptionRefresh() }
     }
 
+    @discardableResult
     func applySubscriptionConfig(
         _ config: String,
         for subscriptionID: UUID,
         refreshToken: SubscriptionRefreshToken? = nil
-    ) {
-        guard let index = subscriptions.firstIndex(where: { $0.id == subscriptionID }) else { return }
+    ) -> Bool {
+        guard let index = subscriptions.firstIndex(where: { $0.id == subscriptionID }) else { return false }
         if let refreshToken,
            !subscriptionRefreshTracker.isCurrent(refreshToken, currentURL: subscriptions[index].url) {
             appendLog("[订阅] 已丢弃过期刷新结果\n")
-            return
+            return false
         }
         var subscription = subscriptions[index]
         let profileName = "订阅 - \(subscription.name)"
@@ -608,7 +669,7 @@ extension MainWindowController {
             } catch let restoreError { showError(NSError.user("刷新失败且恢复失败：\(restoreError.localizedDescription)")) }
             pendingRuleProjection = nil
             showError(error)
-            return
+            return false
         }
         pendingRuleProjection = nil
         profile.name = profileName
@@ -627,7 +688,6 @@ extension MainWindowController {
         subscriptions[index] = subscription
         store.saveProfiles(profiles)
         store.saveSubscriptions(subscriptions)
-        table.reloadData()
         subscriptionTable.reloadData()
         refreshSubscriptionEmptyState()
         refreshSubscriptionBadge()
@@ -654,6 +714,7 @@ extension MainWindowController {
                 reloadRuntimeAfterSubscriptionRefresh()
             }
         }
+        return true
     }
 
     func reloadRuntimeAfterSubscriptionRefresh() {
@@ -669,9 +730,6 @@ extension MainWindowController {
     }
 
     func currentSubscription() -> Subscription? {
-        if let index = selectedSubscriptionIndex, subscriptions.indices.contains(index) {
-            return subscriptions[index]
-        }
         guard let selectedIndex, profiles.indices.contains(selectedIndex) else { return nil }
         let profileID = profiles[selectedIndex].id
         return subscriptions.first { $0.profileID == profileID }

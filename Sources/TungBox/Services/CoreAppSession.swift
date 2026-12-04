@@ -59,13 +59,48 @@ enum CoreAppBundle {
     }
 }
 
+struct CoreLogLineBuffer: Sendable {
+    static let maximumBufferedBytes = 200_000
+    static let retainedCapacityLimit = 65_536
+
+    private var storage: [UInt8] = []
+
+    var count: Int { storage.count }
+    var capacity: Int { storage.capacity }
+
+    mutating func append(_ chunk: ArraySlice<UInt8>, emit: (String) -> Void) {
+        guard !chunk.isEmpty else { return }
+        storage.append(contentsOf: chunk)
+        if let lastNewline = storage.lastIndex(of: 0x0a) {
+            let emitCount = lastNewline + 1
+            emit(String(decoding: storage[..<emitCount], as: UTF8.self))
+            if emitCount == storage.count {
+                storage.removeAll(keepingCapacity: storage.capacity <= Self.retainedCapacityLimit)
+            } else {
+                // Reallocate around only the remaining partial line so prior slices release their backing buffer.
+                storage = Array(storage[emitCount...])
+            }
+        } else if storage.count > Self.maximumBufferedBytes {
+            emit(String(decoding: storage, as: UTF8.self))
+            storage.removeAll(keepingCapacity: false)
+        }
+    }
+
+    mutating func flush(emit: (String) -> Void) {
+        guard !storage.isEmpty else { return }
+        emit(String(decoding: storage, as: UTF8.self))
+        storage.removeAll(keepingCapacity: false)
+    }
+}
+
 /// A private FIFO transports Core logs without an ever-growing intermediate file.
 private final class CoreLogFIFO: @unchecked Sendable {
     let url: URL
     private let descriptor: Int32
     private let source: DispatchSourceRead
     private let queue = DispatchQueue(label: "com.tungbox.core-app-log")
-    private var pending = Data()
+    private var pending = CoreLogLineBuffer()
+    private var readBuffer = [UInt8](repeating: 0, count: 16_384)
     private let onOutput: @Sendable (String) -> Void
     private let closed = LockedValue(false)
 
@@ -87,20 +122,13 @@ private final class CoreLogFIFO: @unchecked Sendable {
     }
 
     private func drain() {
-        var bytes = [UInt8](repeating: 0, count: 65_536)
         while true {
-            let count = Darwin.read(descriptor, &bytes, bytes.count)
+            let count = readBuffer.withUnsafeMutableBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                return Darwin.read(descriptor, base, raw.count)
+            }
             guard count > 0 else { break }
-            pending.append(contentsOf: bytes.prefix(count))
-            if let end = pending.lastIndex(of: 0x0a) {
-                let length = pending.distance(from: pending.startIndex, to: end) + 1
-                onOutput(String(decoding: pending.prefix(length), as: UTF8.self))
-                pending.removeFirst(length)
-            }
-            if pending.count > 200_000 {
-                onOutput(String(decoding: pending, as: UTF8.self))
-                pending.removeAll(keepingCapacity: true)
-            }
+            pending.append(readBuffer[..<count], emit: onOutput)
         }
     }
 
@@ -114,8 +142,7 @@ private final class CoreLogFIFO: @unchecked Sendable {
         guard first else { return }
         queue.sync {
             drain()
-            if !pending.isEmpty { onOutput(String(decoding: pending, as: UTF8.self)) }
-            pending.removeAll()
+            pending.flush(emit: onOutput)
             source.cancel()
         }
         try? FileManager.default.removeItem(at: url)

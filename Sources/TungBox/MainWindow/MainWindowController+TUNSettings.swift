@@ -57,7 +57,9 @@ extension MainWindowController {
 
         // -------- 路由排除 --------
         let routeExcludeLabel = settingsLabel("排除的 CIDR（每行一条；命中的目标地址绕过 TUN 直连）")
-        let routeScroll = makeTunMultilineTextHost(textView: tunRouteExcludeTextView,
+        let routeTextView = NSTextView()
+        tunRouteExcludeTextView = routeTextView
+        let routeScroll = makeTunMultilineTextHost(textView: routeTextView,
                                                    initial: TUNConfig.routeExclude.joined(separator: "\n"),
                                                    height: 130)
 
@@ -220,7 +222,7 @@ extension MainWindowController {
         tunMTUField.stringValue = String(TUNConfig.defaultMTU)
         tunStrictRouteCheckbox.state = TUNConfig.defaultStrictRoute ? .on : .off
         tunEINCheckbox.state = TUNConfig.defaultEndpointIndependentNAT ? .on : .off
-        tunRouteExcludeTextView.string = TUNConfig.defaultRouteExclude.joined(separator: "\n")
+        tunRouteExcludeTextView?.string = TUNConfig.defaultRouteExclude.joined(separator: "\n")
         tunIncludeIfaceField.stringValue = TUNConfig.defaultIncludeInterface.joined(separator: ", ")
         tunExcludeIfaceField.stringValue = TUNConfig.defaultExcludeInterface.joined(separator: ", ")
         appendLog("[TUN] 已重置为默认值\n")

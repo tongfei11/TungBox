@@ -1,5 +1,7 @@
 import CryptoKit
+import Darwin
 import Foundation
+import SystemConfiguration
 
 enum TunServiceStatus {
     case notInstalled
@@ -417,11 +419,11 @@ enum TunServiceManager {
         // Launchctl kickstart without admin privs will fail → just let the poll loop handle it.
     }
 
-    static func writeRequestConfig(_ text: String, store: Store) throws {
-        try writeRequestConfig(Data(text.utf8), store: store)
+    static func writeRequestConfig(_ text: String, store: Store, activeConfigPath: String = configPath) throws {
+        try writeRequestConfig(Data(text.utf8), store: store, activeConfigPath: activeConfigPath)
     }
 
-    static func writeRequestConfig(_ data: Data, store: Store) throws {
+    static func writeRequestConfig(_ data: Data, store: Store, activeConfigPath: String = configPath) throws {
         let fileManager = FileManager.default
         let url = store.tunRequestConfigURL
         if fileManager.fileExists(atPath: url.path) {
@@ -437,6 +439,42 @@ enum TunServiceManager {
             try? fileManager.removeItem(at: url)
             throw NSError.user("无法保护 TUN 请求配置权限，已拒绝启动")
         }
+        ensureRequestConfigNewerThanActiveConfig(requestURL: url, activeConfigPath: activeConfigPath)
+    }
+
+    private static func ensureRequestConfigNewerThanActiveConfig(requestURL: URL, activeConfigPath: String) {
+        let fileManager = FileManager.default
+        guard let activeAttrs = try? fileManager.attributesOfItem(atPath: activeConfigPath),
+              let activeMtime = activeAttrs[.modificationDate] as? Date,
+              let requestAttrs = try? fileManager.attributesOfItem(atPath: requestURL.path),
+              let requestMtime = requestAttrs[.modificationDate] as? Date else {
+            return
+        }
+        // /bin/sh `[ -nt ]` compares whole-second st_mtime, so a rewrite within the same
+        // second as the daemon's `cp "$REQUEST_CONFIG" "$CONFIG"` would be skipped.
+        let activeWholeSecond = floor(activeMtime.timeIntervalSince1970)
+        guard floor(requestMtime.timeIntervalSince1970) <= activeWholeSecond else { return }
+        let nextWholeSecond = activeWholeSecond + 1.05
+        let delta = nextWholeSecond - Date().timeIntervalSince1970
+        let targetDate: Date
+        if delta > 0, delta <= 1.5 {
+            Thread.sleep(forTimeInterval: delta)
+            targetDate = Date()
+        } else {
+            targetDate = Date(timeIntervalSince1970: activeWholeSecond + 1.0)
+        }
+        try? fileManager.setAttributes([.modificationDate: targetDate], ofItemAtPath: requestURL.path)
+    }
+
+    static func configuredPhysicalInterface(store: Store) -> String? {
+        guard let data = try? Data(contentsOf: store.tunRequestConfigURL),
+              let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let route = config["route"] as? [String: Any],
+              let iface = (route["default_interface"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !iface.isEmpty else {
+            return nil
+        }
+        return iface
     }
 
     static func disable(store: Store) throws {
@@ -555,14 +593,77 @@ enum TunServiceManager {
         throw NSError.user("检测到系统默认路由在 TUN/VPN 上（\(detail)），且没有找到可用的物理出口接口。TungBox 暂不启动 TUN。请检查 Wi-Fi/有线网络，或改用系统代理模式。")
     }
 
-    static func defaultNetworkInterface() -> String? {
-        if let route = defaultRouteInterface(), !route.interface.hasPrefix("utun") {
-            return route.interface
+    static func dynamicStorePrimaryIPv4Route() -> TunPhysicalRouteCandidate? {
+        guard let raw = SCDynamicStoreCopyValue(nil, "State:/Network/Global/IPv4" as CFString) as? [String: Any],
+              let iface = (raw["PrimaryInterface"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !iface.isEmpty else {
+            return nil
         }
-        if let route = physicalDefaultRouteInterface() {
+        let gateway = (raw["Router"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return TunPhysicalRouteCandidate(
+            interface: iface,
+            gateway: (gateway?.isEmpty == false) ? gateway : nil
+        )
+    }
+
+    static func defaultNetworkInterface() -> String? {
+        var ifconfigCache: [String: String] = [:]
+        return primaryPhysicalRoute(ifconfigCache: &ifconfigCache)?.interface
+    }
+
+    static func currentPhysicalNetworkSignature() -> TunPhysicalNetworkSignature? {
+        var ifconfigCache: [String: String] = [:]
+        guard let candidate = primaryPhysicalRoute(ifconfigCache: &ifconfigCache) else {
+            return nil
+        }
+        let ifconfig = ifconfigForInterface(candidate.interface, cache: &ifconfigCache)
+        let ipv4Address = firstIPv4Address(in: ifconfig)
+        let route6 = runProcessAndGetOutput(
+            "/sbin/route",
+            args: ["-n", "get", "-inet6", "-ifscope", candidate.interface, "default"]
+        )
+        let supportsIPv6 = TUNIPv6Egress.availability(
+            interface: candidate.interface,
+            ifconfig: ifconfig,
+            route: route6
+        )
+        return TunPhysicalNetworkSignature(
+            interface: candidate.interface,
+            ipv4Address: ipv4Address,
+            gateway: candidate.gateway,
+            supportsIPv6: supportsIPv6
+        )
+    }
+
+    private static func primaryPhysicalRoute(ifconfigCache: inout [String: String]) -> TunPhysicalRouteCandidate? {
+        var localCache = ifconfigCache
+        defer { ifconfigCache = localCache }
+
+        if let dynamicPrimary = dynamicStorePrimaryIPv4Route(),
+           isUsablePhysicalInterface(dynamicPrimary.interface, cache: &localCache) {
+            return dynamicPrimary
+        }
+
+        let defaultRoute = defaultRouteCandidate()
+        let netstatOutput = runProcessAndGetOutput("/usr/sbin/netstat", args: ["-rn", "-f", "inet"])
+        if let route = TunPhysicalRouteSelector.selectPrimaryPhysicalRoute(
+            dynamicStorePrimary: nil,
+            defaultRoute: defaultRoute,
+            netstatOutput: netstatOutput,
+            fallbackInterfaces: [],
+            isUsablePhysical: { isUsablePhysicalInterface($0, cache: &localCache) }
+        ) {
             return route
         }
-        return activePhysicalNetworkInterface()
+
+        let fallbacks = hardwarePortInterfaces() + fallbackPhysicalInterfaces()
+        return TunPhysicalRouteSelector.selectPrimaryPhysicalRoute(
+            dynamicStorePrimary: nil,
+            defaultRoute: nil,
+            netstatOutput: "",
+            fallbackInterfaces: fallbacks,
+            isUsablePhysical: { isUsablePhysicalInterface($0, cache: &localCache) }
+        )
     }
 
     static func ipv4Address(for interface: String) -> String? {
@@ -580,76 +681,43 @@ enum TunServiceManager {
     }
 
     private static func externalTunDefaultRouteDescription() -> String? {
-        guard let route = defaultRouteInterface(),
+        guard let route = defaultRouteCandidate(),
               route.interface.hasPrefix("utun") else { return nil }
-        if activePhysicalNetworkInterface() != nil { return nil }
+        var cache: [String: String] = [:]
+        let fallbacks = hardwarePortInterfaces() + fallbackPhysicalInterfaces()
+        if fallbacks.contains(where: { isUsablePhysicalInterface($0, cache: &cache) }) {
+            return nil
+        }
 
         let ifconfig = runProcessAndGetOutput("/sbin/ifconfig", args: [route.interface])
         let address = firstIPv4Address(in: ifconfig)
         return [route.interface, address].compactMap { $0 }.joined(separator: " ")
     }
 
-    private static func defaultRouteInterface() -> (interface: String, text: String)? {
-        let route = runProcessAndGetOutput("/sbin/route", args: ["-n", "get", "default"])
-        guard let interface = route
-            .components(separatedBy: .newlines)
-            .compactMap({ line -> String? in
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                guard trimmed.hasPrefix("interface:") else { return nil }
-                return trimmed
-                    .replacingOccurrences(of: "interface:", with: "")
-                    .trimmingCharacters(in: .whitespaces)
-            })
-            .first,
-            !interface.isEmpty else {
-            return nil
-        }
-        return (interface, route)
+    private static func defaultRouteCandidate() -> TunPhysicalRouteCandidate? {
+        TunPhysicalRouteSelector.parseDefaultRouteOutput(
+            runProcessAndGetOutput("/sbin/route", args: ["-n", "get", "default"])
+        )
     }
 
-    private static func physicalDefaultRouteInterface() -> String? {
-        let routes = runProcessAndGetOutput("/usr/sbin/netstat", args: ["-rn", "-f", "inet"])
-        for line in routes.components(separatedBy: .newlines) {
-            let parts = line
-                .split(whereSeparator: { $0 == " " || $0 == "\t" })
-                .map(String.init)
-            guard parts.count >= 4,
-                  parts[0] == "default",
-                  !parts[1].hasPrefix("link#") else {
-                continue
-            }
-            let interface = parts[parts.count - 1]
-            guard isUsablePhysicalInterface(interface) else { continue }
-            return interface
+    private static func ifconfigForInterface(_ interface: String, cache: inout [String: String]) -> String {
+        if let cached = cache[interface] {
+            return cached
         }
-        return nil
+        let output = runProcessAndGetOutput("/sbin/ifconfig", args: [interface])
+        cache[interface] = output
+        return output
     }
 
-    private static func activePhysicalNetworkInterface() -> String? {
-        for interface in hardwarePortInterfaces() + fallbackPhysicalInterfaces() {
-            guard isUsablePhysicalInterface(interface) else { continue }
-            return interface
-        }
-        return nil
-    }
-
-    private static func isUsablePhysicalInterface(_ interface: String) -> Bool {
-        guard !interface.isEmpty,
-              !isVirtualOrSpecialInterface(interface) else {
+    private static func isUsablePhysicalInterface(_ interface: String, cache: inout [String: String]) -> Bool {
+        guard !isVirtualOrSpecialInterface(interface) else {
             return false
         }
-        let ifconfig = runProcessAndGetOutput("/sbin/ifconfig", args: [interface])
-        return ifconfig.contains("status: active")
-            && ifconfig.contains("inet ")
-            && !ifconfig.contains("inet 169.254.")
+        return TunPhysicalRouteSelector.isUsablePhysicalIfconfig(ifconfigForInterface(interface, cache: &cache))
     }
 
     private static func isVirtualOrSpecialInterface(_ interface: String) -> Bool {
-        let blockedPrefixes = [
-            "utun", "lo", "bridge", "awdl", "llw", "gif", "stf",
-            "p2p", "feth", "vmnet", "vboxnet", "tap", "tun"
-        ]
-        return blockedPrefixes.contains { interface.hasPrefix($0) }
+        TunPhysicalRouteSelector.isVirtualOrSpecialInterface(interface)
     }
 
     private static func hardwarePortInterfaces() -> [String] {
@@ -671,13 +739,7 @@ enum TunServiceManager {
     }
 
     private static func firstIPv4Address(in text: String) -> String? {
-        for line in text.components(separatedBy: .newlines) {
-            let parts = line.trimmingCharacters(in: .whitespaces).components(separatedBy: .whitespaces)
-            if let index = parts.firstIndex(of: "inet"), parts.indices.contains(index + 1) {
-                return parts[index + 1]
-            }
-        }
-        return nil
+        TunPhysicalRouteSelector.firstIPv4Address(in: text)
     }
 
     static func serviceScript(store: Store) -> String {
@@ -1209,7 +1271,7 @@ enum TunServiceManager {
         }
     }
 
-    private static func runProcessAndGetOutput(_ binary: String, args: [String]) -> String {
+    static func runProcessAndGetOutput(_ binary: String, args: [String], timeout: TimeInterval = 2.0) -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: binary)
         process.arguments = args
@@ -1236,12 +1298,16 @@ enum TunServiceManager {
             return ""
         }
         try? writeHandle.close()
-        let deadline = Date().addingTimeInterval(2.0)
+        let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.05)
         }
         if process.isRunning {
             process.terminate()
+            Thread.sleep(forTimeInterval: 0.1)
+            if process.isRunning {
+                _ = Darwin.kill(process.processIdentifier, SIGKILL)
+            }
         }
         _ = done.wait(timeout: .now() + 1.5)
         return String(data: collected.get(), encoding: .utf8) ?? ""

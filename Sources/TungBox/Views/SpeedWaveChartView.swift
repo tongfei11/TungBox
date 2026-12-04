@@ -94,7 +94,7 @@ final class SpeedWaveChartView: NSView, MD3Themeable {
         ctx.addPath(fillPath)
         ctx.clip()
 
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let colorSpace = MD3.sRGBColorSpace
         let colors = [lineColor.withAlphaComponent(0.3).cgColor, lineColor.withAlphaComponent(0.0).cgColor] as CFArray
         if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0.0, 1.0]) {
             ctx.drawLinearGradient(gradient, start: CGPoint(x: 0, y: bounds.height - paddingTop), end: CGPoint(x: 0, y: paddingBottom), options: [])

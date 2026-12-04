@@ -17,6 +17,7 @@ struct TUNRuntimeConfigBuilder {
         let physicalInterface: String?
         let resolvedAddressesByHost: [String: [String]]
         var supportsIPv6: Bool? = nil
+        var physicalNetworkSignature: TunPhysicalNetworkSignature? = nil
     }
 
     /// 失败时也保留此前的诊断，调用方先展示日志，再取 text 或抛出原错误。

@@ -1,16 +1,25 @@
 import Foundation
 
 enum ClashAPI {
+    static let defaultSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config)
+    }()
+
     /// A restarted Core can restore its cached mode over default_mode. Leave a
     /// matching mode and its connections intact; repair only an actual mismatch.
-    static func reconcileMode(_ mode: String, port: Int, session: URLSession = .shared) async throws {
+    static func reconcileMode(_ mode: String, port: Int, session: URLSession = defaultSession) async throws {
         if let config = try await requestJSON(path: "/configs", port: port, session: session) as? [String: Any],
            let actualMode = config["mode"] as? String,
            actualMode.caseInsensitiveCompare(mode) == .orderedSame { return }
         try await setModeAndCloseConnections(mode, port: port, session: session)
     }
 
-    static func setModeAndCloseConnections(_ mode: String, port: Int, session: URLSession = .shared) async throws {
+    static func setModeAndCloseConnections(_ mode: String, port: Int, session: URLSession = defaultSession) async throws {
         _ = try await requestJSON(path: "/configs", method: "PATCH", body: ["mode": mode], port: port, session: session)
         guard let config = try await requestJSON(path: "/configs", port: port, session: session) as? [String: Any],
               let actualMode = config["mode"] as? String,
@@ -30,7 +39,7 @@ enum ClashAPI {
         return try await requestJSON(path: "/proxies/\(escaped)") as? [String: Any] ?? [:]
     }
 
-    static func selectProxy(group: String, node: String, port: Int? = nil, session: URLSession = .shared) async throws {
+    static func selectProxy(group: String, node: String, port: Int? = nil, session: URLSession = defaultSession) async throws {
         let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
         let escaped = group.addingPercentEncoding(withAllowedCharacters: unreserved) ?? group
         let path = "/proxies/\(escaped)"
@@ -48,7 +57,7 @@ enum ClashAPI {
         group: String,
         node: String,
         port: Int? = nil,
-        session: URLSession = .shared
+        session: URLSession = defaultSession
     ) async throws {
         try await selectProxy(group: group, node: node, port: port, session: session)
         // Selection is already committed at this point. Connection cleanup is
@@ -92,7 +101,7 @@ enum ClashAPI {
 
     /// Read each Core's connection list and lifetime traffic totals from the same
     /// response. Polling these separately doubles the full JSON allocation.
-    static func connectionSnapshot(ports: [Int], session: URLSession = .shared) async throws -> ConnectionSnapshot {
+    static func connectionSnapshot(ports: [Int], session: URLSession = defaultSession) async throws -> ConnectionSnapshot {
         var snapshot = ConnectionSnapshot()
         var visited = Set<Int>()
         var lastError: Error = NSError.user("无法读取连接统计")
@@ -178,7 +187,7 @@ enum ClashAPI {
     }
 
     @discardableResult
-    static func closeConnections(port: Int? = nil, session: URLSession = .shared) async throws -> Any {
+    static func closeConnections(port: Int? = nil, session: URLSession = defaultSession) async throws -> Any {
         try await requestJSON(path: "/connections", method: "DELETE", port: port, session: session)
     }
 
@@ -217,7 +226,7 @@ enum ClashAPI {
     static func verifyAuthentication(
         port: Int,
         secret: String? = nil,
-        session: URLSession = .shared
+        session: URLSession = defaultSession
     ) async throws {
         guard let url = endpointURL(path: "/proxies", port: port) else {
             throw NSError.user("Clash API 地址无效")
@@ -239,7 +248,7 @@ enum ClashAPI {
         }
     }
 
-    private static func requestJSON(path: String, method: String = "GET", body: [String: Any]? = nil, port: Int? = nil, timeout: TimeInterval = 7, session: URLSession = .shared) async throws -> Any {
+    private static func requestJSON(path: String, method: String = "GET", body: [String: Any]? = nil, port: Int? = nil, timeout: TimeInterval = 7, session: URLSession = defaultSession) async throws -> Any {
         var request = try makeRequest(path: path, method: method, body: body, port: port)
         request.timeoutInterval = timeout
 

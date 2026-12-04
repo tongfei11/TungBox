@@ -75,7 +75,9 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         rangeRow.translatesAutoresizingMaskIntoConstraints = false
 
         let excludesLabel = settingsLabel("跳过 Fake-IP 的域名（每行一个，使用域名后缀匹配）")
-        let excludesScroll = makeMultilineTextHost(textView: dnsFakeIPExcludesTextView,
+        let excludesTextView = NSTextView()
+        dnsFakeIPExcludesTextView = excludesTextView
+        let excludesScroll = makeMultilineTextHost(textView: excludesTextView,
                                                    initial: DNSConfig.fakeIPExcludes.joined(separator: "\n"),
                                                    height: 120)
 
@@ -85,7 +87,9 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         let hostsCustomTitle = settingsLabel("自定义 hosts")
         hostsCustomTitle.font = .systemFont(ofSize: 13, weight: .semibold)
         let customHostsLabel = dnsHintLabel("每行一条，格式 `域名=IP`；多 IP 用 ; 分隔。例：`api.local=10.0.0.5`、`dev.example.com=192.168.1.20;192.168.1.21`")
-        let customHostsScroll = makeMultilineTextHost(textView: dnsCustomHostsTextView,
+        let customHostsTextView = NSTextView()
+        dnsCustomHostsTextView = customHostsTextView
+        let customHostsScroll = makeMultilineTextHost(textView: customHostsTextView,
                                                       initial: DNSConfig.customHosts,
                                                       height: 110)
 
@@ -227,9 +231,9 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         dnsProxyServerField.stringValue = DNSConfig.defaultProxyServer
         dnsFakeIPCheckbox.state = DNSConfig.defaultFakeIPEnabled ? .on : .off
         dnsFakeIPRangeField.stringValue = DNSConfig.defaultFakeIPRange
-        dnsFakeIPExcludesTextView.string = DNSConfig.defaultFakeIPExcludes.joined(separator: "\n")
+        dnsFakeIPExcludesTextView?.string = DNSConfig.defaultFakeIPExcludes.joined(separator: "\n")
         dnsReadSystemHostsCheckbox.state = DNSConfig.defaultReadSystemHosts ? .on : .off
-        dnsCustomHostsTextView.string = DNSConfig.defaultCustomHosts
+        dnsCustomHostsTextView?.string = DNSConfig.defaultCustomHosts
         if let idx = DNSConfig.Strategy.allCases.firstIndex(of: DNSConfig.defaultStrategy) {
             dnsStrategyPopup.selectItem(at: idx)
         }
@@ -256,20 +260,19 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
 
     func textDidEndEditing(_ notification: Notification) {
         guard let tv = notification.object as? NSTextView else { return }
-        switch tv {
-        case dnsFakeIPExcludesTextView:
+        if tv === dnsFakeIPExcludesTextView {
             let lines = tv.string.components(separatedBy: CharacterSet.newlines)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
             guard lines != DNSConfig.fakeIPExcludes else { return }
             DNSConfig.fakeIPExcludes = lines
             scheduleDNSApply()
-        case dnsCustomHostsTextView:
+        } else if tv === dnsCustomHostsTextView {
             let v = tv.string
             guard v != DNSConfig.customHosts else { return }
             DNSConfig.customHosts = v
             scheduleDNSApply()
-        case tunRouteExcludeTextView:
+        } else if tv === tunRouteExcludeTextView {
             let lines = tv.string.components(separatedBy: CharacterSet.newlines)
                 .map { $0.trimmingCharacters(in: .whitespaces) }
                 .filter { !$0.isEmpty }
@@ -278,7 +281,6 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
             // 触发 TUN 应用——直接调用 TUN 那边的 schedule 通过 selector 化的中介，避免
             // 跨文件 private 函数访问问题。这里直接重新启动 reconcile（与 schedule 等价）。
             tunRouteExcludeChanged()
-        default: break
         }
     }
 

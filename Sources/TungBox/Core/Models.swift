@@ -61,6 +61,9 @@ struct RuleInfo {
     /// Validation is separate from the user's persisted enable preference.
     var referenceError: String? = nil
     var strategyReferenceError: String? = nil
+    var ruleSetCacheTag: String? = nil
+    var ruleSetExpansionKey: String? = nil
+    var isRuleSetExpanded: Bool = false
 
     /// Menu actions follow actual availability, rather than the saved preference alone.
     var isEffectivelyEnabled: Bool {

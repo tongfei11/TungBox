@@ -201,11 +201,43 @@ extension MainWindowController {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.runtimeCoordinator.schedule(after: 2) { [weak self] in
-                    guard let self, self.isTunEnabled else { return }
-                    self.appendLog("[TungBox] 系统已唤醒，自动重新下发 TUN 配置以恢复守护进程\n")
-                    self.reconcileRuntime(reason: "唤醒", forceRestart: false)
+                    guard let self else { return }
+                    Task { @MainActor [weak self] in
+                        await self?.handleSystemWakeForTun()
+                    }
                 }
             }
+        }
+    }
+
+    func handleSystemWakeForTun() async {
+        guard isTunEnabled, !runtimeCoordinator.state.isTerminating else { return }
+        if !TunServiceManager.hasEnableRequest(store: store) {
+            appendLog("[TungBox] 系统已唤醒，TUN 请求已过期，正在重新拉起 TUN\n")
+            reconcileRuntime(reason: "唤醒", forceRestart: false)
+            return
+        }
+        guard !runtimeCoordinator.state.isTransitioning else { return }
+        let current = await Task.detached(priority: .utility) {
+            TunServiceManager.currentPhysicalNetworkSignature()
+        }.value
+        guard isTunEnabled, !runtimeCoordinator.state.isTerminating, !runtimeCoordinator.state.isTransitioning else { return }
+        if let current {
+            appendLog("[TungBox] 系统已唤醒，正在重新绑定物理出口（\(current.interface)）并刷新 TUN 配置\n")
+            let reloaded = await reloadTunConfigInPlace(
+                configText: editor.string,
+                reason: "系统唤醒",
+                refreshExternalIP: true,
+                requirePhysicalInterface: true
+            )
+            if !reloaded {
+                tunObservedNetworkOffline = true
+                nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + 5
+            }
+        } else {
+            tunObservedNetworkOffline = true
+            nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + 5
+            appendLog("[TungBox] 系统已唤醒，物理网络尚未就绪，等待恢复后自动重载 TUN\n")
         }
     }
 
@@ -217,13 +249,22 @@ extension MainWindowController {
 
     func enableTunServiceSafely(configText: String) throws {
         try ensureTunRouteIsSafeToStart()
-        let prepared = try preparedTunConfig(from: configText)
+        let signature = TunServiceManager.currentPhysicalNetworkSignature()
+        let snapshot = TUNRuntimeConfigBuilder.NetworkSnapshot(
+            physicalInterface: signature?.interface,
+            resolvedAddressesByHost: resolvePublicIPv4Addresses(forHosts: tunUpstreamHosts(in: configText)),
+            supportsIPv6: signature?.supportsIPv6,
+            physicalNetworkSignature: signature
+        )
+        let prepared = try preparedTunConfig(from: configText, networkSnapshot: snapshot)
         // Note: the OS system-proxy setting is managed independently by
         // reconcileRuntime() now (system proxy and TUN can be enabled together), so
         // enabling TUN must not force the system proxy off here.
 
         try TunServiceManager.enable(store: store, configText: prepared.text)
         appliedTunIPv6Egress = prepared.supportsIPv6
+        appliedTunNetworkSignature = signature
+        tunObservedNetworkOffline = false
         startTunRequestHeartbeat()
         wasTunActiveInThisSession = true
         verifyTunStartupAsync()
@@ -322,7 +363,11 @@ extension MainWindowController {
 
     func startTunRequestHeartbeat() {
         TunServiceManager.refreshRequestHeartbeat(store: store)
-        nextTunIPv6Check = ProcessInfo.processInfo.systemUptime + 60
+        startTunNetworkMonitoring()
+        nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + (tunObservedNetworkOffline ? 5 : 60)
+        if appliedTunNetworkSignature == nil && !isCheckingTunNetworkChange {
+            scheduleTunNetworkChangeCheck(delay: 0.5)
+        }
         tunRequestHeartbeatTimer?.invalidate()
         tunRequestHeartbeatTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -330,7 +375,7 @@ extension MainWindowController {
                 switch TunServiceManager.heartbeatAction(isTunEnabled: self.isTunEnabled, store: self.store) {
                 case .refresh:
                     TunServiceManager.refreshRequestHeartbeat(store: self.store)
-                    await self.refreshTunIPv6PolicyIfNeeded()
+                    await self.refreshTunPhysicalNetworkIfNeeded()
                 case .recover:
                     self.appendLog("[TUN] 请求文件意外丢失，正在恢复 TUN\n")
                     self.stopTunRequestHeartbeat()
@@ -345,23 +390,128 @@ extension MainWindowController {
     func stopTunRequestHeartbeat() {
         tunRequestHeartbeatTimer?.invalidate()
         tunRequestHeartbeatTimer = nil
+        stopTunNetworkMonitoring()
     }
 
-    private func refreshTunIPv6PolicyIfNeeded() async {
-        let now = ProcessInfo.processInfo.systemUptime
+    func startTunNetworkMonitoring() {
+        guard tunNetworkMonitor == nil else { return }
+        let monitor = TunPhysicalNetworkMonitor { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.scheduleTunNetworkChangeCheck(delay: 1.2)
+            }
+        }
+        monitor.start()
+        tunNetworkMonitor = monitor
+    }
+
+    func stopTunNetworkMonitoring() {
+        tunNetworkChangeWorkItem?.cancel()
+        tunNetworkChangeWorkItem = nil
+        tunNetworkMonitor?.stop()
+        tunNetworkMonitor = nil
+        appliedTunNetworkSignature = nil
+        appliedTunIPv6Egress = nil
+        tunObservedNetworkOffline = false
+        isCheckingTunNetworkChange = false
+        pendingTunNetworkRecheck = false
+        nextTunNetworkCheck = 0
+    }
+
+    func scheduleTunNetworkChangeCheck(delay: TimeInterval = 1.2) {
+        guard isTunEnabled, !runtimeCoordinator.state.isTerminating else { return }
+        if isCheckingTunNetworkChange {
+            pendingTunNetworkRecheck = true
+            return
+        }
+        tunNetworkChangeWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.tunNetworkChangeWorkItem = nil
+            Task { @MainActor [weak self] in
+                await self?.checkTunPhysicalNetworkChange()
+            }
+        }
+        tunNetworkChangeWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func refreshTunPhysicalNetworkIfNeeded() async {
+        guard ProcessInfo.processInfo.systemUptime >= nextTunNetworkCheck else { return }
+        await checkTunPhysicalNetworkChange()
+    }
+
+    func checkTunPhysicalNetworkChange() async {
         let coordinator = runtimeCoordinator
-        guard now >= nextTunIPv6Check, isTunEnabled, !coordinator.state.isTransitioning,
-              let request = coordinator.state.request, coordinator.isCurrent(request) else { return }
-        let nextCheck = now + 60
-        nextTunIPv6Check = nextCheck
-        let supportsIPv6 = await Task.detached(priority: .utility) {
-            TunServiceManager.supportsIPv6Egress(on: TunServiceManager.defaultNetworkInterface())
+        guard isTunEnabled,
+              !coordinator.state.isTransitioning,
+              !coordinator.state.isTerminating,
+              !isCheckingTunNetworkChange,
+              let request = coordinator.state.request,
+              coordinator.isCurrent(request) else {
+            return
+        }
+        isCheckingTunNetworkChange = true
+        defer {
+            isCheckingTunNetworkChange = false
+            if pendingTunNetworkRecheck {
+                pendingTunNetworkRecheck = false
+                if isTunEnabled, !runtimeCoordinator.state.isTerminating {
+                    scheduleTunNetworkChangeCheck(delay: 1.2)
+                }
+            }
+        }
+
+        nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + (tunObservedNetworkOffline ? 5 : 60)
+        let needsConfiguredInterface = appliedTunNetworkSignature == nil
+        let storeCopy = store
+        let probe = await Task.detached(priority: .utility) { () -> (TunPhysicalNetworkSignature?, String?) in
+            let current = TunServiceManager.currentPhysicalNetworkSignature()
+            let configured = needsConfiguredInterface ? TunServiceManager.configuredPhysicalInterface(store: storeCopy) : nil
+            return (current, configured)
         }.value
-        guard nextTunIPv6Check == nextCheck,
-              let supportsIPv6, supportsIPv6 != appliedTunIPv6Egress,
-              isTunEnabled, !coordinator.state.isTransitioning, coordinator.isCurrent(request) else { return }
-        appendLog("[TUN] IPv6 出口状态变化，正在更新直连解析策略\n")
-        _ = await reloadTunConfigInPlace(configText: editor.string)
+
+        guard isTunEnabled,
+              !coordinator.state.isTransitioning,
+              !coordinator.state.isTerminating,
+              coordinator.isCurrent(request) else {
+            return
+        }
+
+        let decision = TunNetworkChangeDecision.evaluate(
+            applied: appliedTunNetworkSignature,
+            configuredInterface: probe.1,
+            current: probe.0,
+            observedOffline: tunObservedNetworkOffline
+        )
+        switch decision {
+        case .noChange:
+            nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + 60
+        case .recordBaseline(let baseline):
+            appliedTunNetworkSignature = baseline
+            appliedTunIPv6Egress = baseline.supportsIPv6
+            tunObservedNetworkOffline = false
+            nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + 60
+        case .wentOffline:
+            if !tunObservedNetworkOffline {
+                appendLog("[TUN] 检测到物理网络暂时断开，等待网络恢复后自动重连\n")
+            }
+            tunObservedNetworkOffline = true
+            nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + 5
+        case .reload(let reason, _):
+            appendLog("[TUN] 检测到\(reason)，正在重新绑定物理出口并刷新 DNS\n")
+            let reloaded = await reloadTunConfigInPlace(
+                configText: editor.string,
+                reason: reason,
+                refreshExternalIP: true,
+                requirePhysicalInterface: true
+            )
+            if reloaded {
+                nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + 60
+            } else {
+                tunObservedNetworkOffline = true
+                nextTunNetworkCheck = ProcessInfo.processInfo.systemUptime + 5
+            }
+        }
     }
 
     func ensureTunRouteIsSafeToStart() throws {

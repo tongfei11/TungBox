@@ -249,8 +249,22 @@ extension MainWindowController {
         trafficDestinationTracker = TrafficDestinationTracker()
         prevTrafficTotals.removeAll()   // sing-box 重启时基准会归零，下次重新算
         connectionRefreshTime = .distantPast
-        refreshConnectionsTable()
+        lastRunningSpeedSampleTime = .distantPast
+        lastActiveConnectionCount = 0
+        if isConsoleWindowVisible && isConnectionsPageSelected() {
+            refreshConnectionsTable()
+        } else {
+            releaseTransientConnectionsDisplay()
+        }
         updateConnectionsCard(value: "0", detail: "服务未运行")
+    }
+
+    func releaseTransientConnectionsDisplay() {
+        guard !displayedConnections.isEmpty else { return }
+        displayedConnections.removeAll()
+        if loadedTabIndices.contains(4) {
+            connectionsTable.reloadData()
+        }
     }
 
     func refreshConnections(showErrors: Bool) {
@@ -320,8 +334,11 @@ extension MainWindowController {
 
         prevConnections = list
         connectionRefreshTime = now
+        lastActiveConnectionCount = list.count
         refreshConnectionsTable()
-        updateConnectionsCard(value: "\(connections.count)", detail: detail)
+        if isConsoleWindowVisible {
+            updateConnectionsCard(value: "\(connections.count)", detail: detail)
+        }
     }
 
     /// 用 sing-box 进程级累计字节数（`uploadTotal` / `downloadTotal`）算 delta，
@@ -362,8 +379,22 @@ extension MainWindowController {
             recordTraffic(upload: safeUp, download: safeDown, proxy: destinations.proxy, direct: destinations.direct)
             totalUploadBytes = SaturatingArithmetic.add(totalUploadBytes, safeUp)
             totalDownloadBytes = SaturatingArithmetic.add(totalDownloadBytes, safeDown)
-            updateTrafficLabels()
+            if isConsoleWindowVisible {
+                updateTrafficLabels()
+            }
         }
+    }
+
+    func syncRealtimeSpeedViews() {
+        uploadValueLabel.stringValue = "\(formatBytes(currentUploadSpeed))/s"
+        downloadValueLabel.stringValue = "\(formatBytes(currentDownloadSpeed))/s"
+
+        uploadWaveChartView.samples = SpeedRingBuffer.shared.uploadSamples
+        downloadWaveChartView.samples = SpeedRingBuffer.shared.downloadSamples
+        let maxSample = max(SpeedRingBuffer.shared.uploadSamples.max() ?? 10.0, SpeedRingBuffer.shared.downloadSamples.max() ?? 10.0, 10.0)
+        let scale = ceil(maxSample / 10.0) * 10.0
+        uploadWaveChartView.maxScaleKB = scale
+        downloadWaveChartView.maxScaleKB = scale
     }
 
     /// 速率更新现在仅依赖 totals delta（流量累计同源），不再独立累加 delta。
@@ -371,16 +402,11 @@ extension MainWindowController {
         let speedChanged = (currentUploadSpeed != uploadSpeed) || (currentDownloadSpeed != downloadSpeed)
         currentUploadSpeed = uploadSpeed
         currentDownloadSpeed = downloadSpeed
-        uploadValueLabel.stringValue = "\(formatBytes(uploadSpeed))/s"
-        downloadValueLabel.stringValue = "\(formatBytes(downloadSpeed))/s"
 
         SpeedRingBuffer.shared.record(uploadSpeedBytes: uploadSpeed, downloadSpeedBytes: downloadSpeed)
-        uploadWaveChartView.samples = SpeedRingBuffer.shared.uploadSamples
-        downloadWaveChartView.samples = SpeedRingBuffer.shared.downloadSamples
-        let maxSample = max(SpeedRingBuffer.shared.uploadSamples.max() ?? 10.0, SpeedRingBuffer.shared.downloadSamples.max() ?? 10.0, 10.0)
-        let scale = ceil(maxSample / 10.0) * 10.0
-        uploadWaveChartView.maxScaleKB = scale
-        downloadWaveChartView.maxScaleKB = scale
+        if isConsoleWindowVisible {
+            syncRealtimeSpeedViews()
+        }
 
         let activeState = isProxyServiceActiveOrRequested()
         if speedChanged || lastTrayActiveState == nil || activeState != lastTrayActiveState {
@@ -411,6 +437,7 @@ extension MainWindowController {
                 await MainActor.run {
                     // Remove from the unfiltered list too
                     connections.removeAll { $0.id == conn.id }
+                    lastActiveConnectionCount = connections.count
                     refreshConnectionsTable()
                     appendLog("[连接] 已关闭 \(conn.destination)\n")
                 }
@@ -430,6 +457,7 @@ extension MainWindowController {
             do {
                 _ = try await ClashAPI.closeConnections(port: delayAPIPort())
                 connections.removeAll()
+                lastActiveConnectionCount = 0
                 refreshConnectionsTable()
                 appendLog("[连接] 已关闭全部连接\n")
             } catch {

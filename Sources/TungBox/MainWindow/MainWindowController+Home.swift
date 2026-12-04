@@ -113,7 +113,11 @@ extension MainWindowController {
         externalIPRefreshButton.widthAnchor.constraint(equalToConstant: 13).isActive = true
         externalIPRefreshButton.heightAnchor.constraint(equalToConstant: 13).isActive = true
 
-        refreshExternalIP(force: false)
+        if externalIPLabel.stringValue.isEmpty
+            || externalIPLabel.stringValue == "检测中…"
+            || externalIPLabel.stringValue == "未获取到公网 IP" {
+            refreshExternalIP(force: false)
+        }
 
         let div1 = makeHeaderDivider()
         let div2 = makeHeaderDivider()
@@ -842,7 +846,7 @@ extension MainWindowController {
         let intervalText = SubscriptionRefreshSchedule.statusText(minutes: SubscriptionRefreshSchedule.minutes())
         subscriptionAutoStatusLabel.stringValue = "订阅自动刷新：\(intervalText)；上次刷新 \(latestSubscription)"
         coreStatusLabel.stringValue = "sing-box Core：\(detectedCoreVersion)"
-        logStatusLabel.stringValue = "日志：\(logs.string.components(separatedBy: .newlines).filter { !$0.isEmpty }.count) 行"
+        logStatusLabel.stringValue = "日志：\(logLineCount) 行"
         tunRuntimeStatusLabel.stringValue = tunServicePresentation.homeStatusText(tunEnabled: isTunEnabled)
     }
 
@@ -882,7 +886,23 @@ extension MainWindowController {
     }
 
     func readTrafficHistory() -> [String: [String: Int]] {
-        TrafficHistoryRetention.load()
+        let today = getTodayKey()
+        if var cached = trafficHistoryCache {
+            if trafficHistoryLoadedDayKey != today {
+                let pruned = TrafficHistoryRetention.retained(cached)
+                if pruned != cached {
+                    cached = pruned
+                    trafficHistoryDirty = true
+                }
+                trafficHistoryCache = cached
+                trafficHistoryLoadedDayKey = today
+            }
+            return cached
+        }
+        let loaded = TrafficHistoryRetention.load()
+        trafficHistoryCache = loaded
+        trafficHistoryLoadedDayKey = today
+        return loaded
     }
 
     func recordTraffic(upload: Int, download: Int, proxy: Int, direct: Int) {
@@ -894,7 +914,21 @@ extension MainWindowController {
         todayTraffic["proxy"] = SaturatingArithmetic.add(todayTraffic["proxy"] ?? 0, proxy)
         todayTraffic["direct"] = SaturatingArithmetic.add(todayTraffic["direct"] ?? 0, direct)
         history[today] = todayTraffic
+        trafficHistoryCache = history
+        trafficHistoryLoadedDayKey = today
+        trafficHistoryDirty = true
+        flushTrafficHistoryIfNeeded(force: lastTrafficHistoryFlushTime == 0)
+    }
+
+    func flushTrafficHistoryIfNeeded(force: Bool = true) {
+        guard trafficHistoryDirty, let history = trafficHistoryCache else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force && (now - lastTrafficHistoryFlushTime) < Self.trafficHistoryFlushInterval {
+            return
+        }
         UserDefaults.standard.set(history, forKey: TrafficHistoryRetention.historyKey)
+        trafficHistoryDirty = false
+        lastTrafficHistoryFlushTime = now
     }
 
     func getTrafficSum(days: Int) -> (upload: Int, download: Int, proxy: Int, direct: Int) {
@@ -973,7 +1007,7 @@ extension MainWindowController {
                 let title = sub.name.isEmpty ? "未命名订阅" : sub.name
                 homeProfileSelectorPopup.addItem(withTitle: "\(flag) \(title)")
             }
-            let sel = selectedSubscriptionIndex ?? 0
+            let sel = subscriptions.firstIndex { $0.id == currentSubscription()?.id } ?? 0
             if sel < homeProfileSelectorPopup.numberOfItems {
                 homeProfileSelectorPopup.selectItem(at: sel)
             }
@@ -984,7 +1018,7 @@ extension MainWindowController {
         let idx = sender.indexOfSelectedItem
         guard idx >= 0 else { return }
         if subscriptions.indices.contains(idx) {
-            selectSubscription(at: idx)
+            activateSubscription(at: idx)
         } else if profiles.indices.contains(idx) {
             selectProfile(at: idx)
         }
@@ -1042,17 +1076,17 @@ extension MainWindowController {
             let lineColor: NSColor
             switch item.level {
             case .success:
-                dotColor = MD3.isDark ? MD3.success : NSColor(calibratedRed: 0.04, green: 0.78, blue: 0.68, alpha: 1.0)
-                lineColor = MD3.isDark ? MD3.success.withAlphaComponent(0.35) : NSColor(calibratedRed: 0.73, green: 0.96, blue: 0.93, alpha: 1.0)
+                dotColor = MD3.isDark ? MD3.success : NSColor(srgbRed: 0.04, green: 0.78, blue: 0.68, alpha: 1.0)
+                lineColor = MD3.isDark ? MD3.success.withAlphaComponent(0.35) : NSColor(srgbRed: 0.73, green: 0.96, blue: 0.93, alpha: 1.0)
             case .info:
-                dotColor = MD3.isDark ? MD3.primary : NSColor(calibratedRed: 0.04, green: 0.78, blue: 0.68, alpha: 1.0)
-                lineColor = MD3.isDark ? MD3.primary.withAlphaComponent(0.35) : NSColor(calibratedRed: 0.73, green: 0.96, blue: 0.93, alpha: 1.0)
+                dotColor = MD3.isDark ? MD3.primary : NSColor(srgbRed: 0.04, green: 0.78, blue: 0.68, alpha: 1.0)
+                lineColor = MD3.isDark ? MD3.primary.withAlphaComponent(0.35) : NSColor(srgbRed: 0.73, green: 0.96, blue: 0.93, alpha: 1.0)
             case .warning:
                 dotColor = MD3.warning
                 lineColor = MD3.warning.withAlphaComponent(0.35)
             case .neutral:
-                dotColor = MD3.isDark ? NSColor(white: 0.5, alpha: 1.0) : NSColor(calibratedRed: 0.71, green: 0.75, blue: 0.81, alpha: 1.0)
-                lineColor = MD3.isDark ? NSColor(white: 0.25, alpha: 0.6) : NSColor(calibratedRed: 0.92, green: 0.94, blue: 0.97, alpha: 1.0)
+                dotColor = MD3.isDark ? NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1.0) : NSColor(srgbRed: 0.71, green: 0.75, blue: 0.81, alpha: 1.0)
+                lineColor = MD3.isDark ? NSColor(srgbRed: 0.25, green: 0.25, blue: 0.25, alpha: 0.6) : NSColor(srgbRed: 0.92, green: 0.94, blue: 0.97, alpha: 1.0)
             }
 
             let indicator = NSView()
@@ -1148,7 +1182,8 @@ extension MainWindowController {
         let statsSelectionID = selectorSelectionID
         let selectorObservation = selectorCoordinator.observationToken
         let prevTotals = prevTrafficTotals
-        let elapsedSinceLast = max(Date().timeIntervalSince(connectionRefreshTime), 0.5)
+        let elapsedSinceLast = max(Date().timeIntervalSince(lastRunningSpeedSampleTime), 0.5)
+        let windowVisible = isConsoleWindowVisible
         Task { [self] in
             defer {
                 Task { @MainActor [weak self] in
@@ -1166,22 +1201,29 @@ extension MainWindowController {
             }
             let proxiesObj = proxiesByPort[proxyAPIPort ?? 9090]
             
-            let connectionCount = await withCheckedContinuation { (continuation: CheckedContinuation<Int, Never>) in
-                DispatchQueue.global(qos: .background).async {
-                    if let apiConnections {
-                        continuation.resume(returning: apiConnections.count)
-                    } else {
+            let connectionCount: Int
+            if let apiConnections {
+                connectionCount = apiConnections.count
+            } else if windowVisible {
+                connectionCount = await withCheckedContinuation { (continuation: CheckedContinuation<Int, Never>) in
+                    DispatchQueue.global(qos: .background).async {
                         let lsof = self.runProcessAndGetOutput("/usr/sbin/lsof", args: ["-i", "-a", "-p", "\(pid)", "-n", "-P"])
                         let lines = lsof.components(separatedBy: .newlines)
                         let establishedCount = lines.filter { $0.contains("ESTABLISHED") }.count
                         continuation.resume(returning: establishedCount)
                     }
                 }
+            } else {
+                connectionCount = 0
             }
             
-            let memBytes = ProcessResourceProbe.currentProcessMemoryBytes()
-            let memFormatted = ProcessResourceProbe.formattedMemory(bytes: memBytes)
-            let memRatio = ProcessResourceProbe.memoryRatio(bytes: memBytes)
+            let memorySnapshot: (formatted: String, ratio: Double)? = windowVisible ? {
+                let memBytes = ProcessResourceProbe.currentProcessMemoryBytes()
+                return (
+                    ProcessResourceProbe.formattedMemory(bytes: memBytes),
+                    ProcessResourceProbe.memoryRatio(bytes: memBytes)
+                )
+            }() : nil
             
             await MainActor.run { [weak self] in
                 guard let self = self else { return }
@@ -1189,7 +1231,14 @@ extension MainWindowController {
                       self.selectorCoordinator.acceptsObservation(selectorObservation) else { return }
 
                 if let apiConnections {
-                    self.applyConnections(apiConnections, detail: "实时刷新")
+                    self.lastActiveConnectionCount = apiConnections.count
+                    if self.isConsoleWindowVisible {
+                        self.applyConnections(apiConnections, detail: "实时刷新")
+                    } else if !self.connections.isEmpty || !self.prevConnections.isEmpty {
+                        self.connections.removeAll()
+                        self.prevConnections.removeAll()
+                        self.connectionRefreshTime = .distantPast
+                    }
                 }
 
                 // 流量累计走 totals 路径（包含 UDP/IPv6/已关闭短连接），同时算出
@@ -1208,6 +1257,7 @@ extension MainWindowController {
                         let downSpeed = SaturatingArithmetic.rate(bytes: deltaDown, elapsed: elapsedSinceLast)
                         self.updateRealtimeSpeed(uploadSpeed: upSpeed, downloadSpeed: downSpeed)
                     }
+                    self.lastRunningSpeedSampleTime = Date()
                 }
 
                 // Sync active node from Clash API. Delay values are updated only by
@@ -1242,51 +1292,98 @@ extension MainWindowController {
                     if changed { self.refreshNodeGroupsView() }
                 }
                 let activeNodeInfo = self.resolveActiveOutbound(proxiesObj: proxiesObj)
-                let nodeName = activeNodeInfo.name.isEmpty ? "（选择中…）" : activeNodeInfo.name
-                self.currentNodeNameLabel.stringValue = nodeName
-                self.currentNodeAutoBadge.isHidden = !activeNodeInfo.isAuto
                 if !activeNodeInfo.name.isEmpty && self.lastRecordedActiveNode != activeNodeInfo.name {
                     self.lastRecordedActiveNode = activeNodeInfo.name
                     RecentStatusTracker.shared.record("已连接到 \(activeNodeInfo.name)", level: .success)
                     self.refreshExternalIP(force: true)
                 }
-                let activeDelay = self.nodes.first(where: { $0.tag == activeNodeInfo.name })?.delay ?? "—"
-                self.currentNodeDelayLabel.stringValue = activeDelay == "未测试" ? "—" : activeDelay
-                self.currentNodeDelayLabel.textColor = MD3.latencyTextColor(self.currentNodeDelayLabel.stringValue)
-
-                // 1. Update connections card and memory
-                self.updateConnectionsCard(value: "\(connectionCount)", detail: "内存占用: \(memFormatted)")
-                self.memoryValueLabel.stringValue = memFormatted
-                self.memoryRingView.ratio = memRatio
-
-                self.recentStatusPill.stringValue = self.isProxyRuntimeRunning() ? "运行正常" : "服务未启动"
 
                 if apiConnections == nil {
-                    self.uploadValueLabel.stringValue = "—"
-                    self.downloadValueLabel.stringValue = "—"
                     self.currentUploadSpeed = 0
                     self.currentDownloadSpeed = 0
                     self.refreshTrayIcon()
                 }
+
+                if self.isConsoleWindowVisible {
+                    let nodeName = activeNodeInfo.name.isEmpty ? "（选择中…）" : activeNodeInfo.name
+                    self.currentNodeNameLabel.stringValue = nodeName
+                    self.currentNodeAutoBadge.isHidden = !activeNodeInfo.isAuto
+                    let activeDelay = self.nodes.first(where: { $0.tag == activeNodeInfo.name })?.delay ?? "—"
+                    self.currentNodeDelayLabel.stringValue = activeDelay == "未测试" ? "—" : activeDelay
+                    self.currentNodeDelayLabel.textColor = MD3.latencyTextColor(self.currentNodeDelayLabel.stringValue)
+
+                    let memFormatted: String
+                    let memRatio: Double
+                    if let memorySnapshot {
+                        memFormatted = memorySnapshot.formatted
+                        memRatio = memorySnapshot.ratio
+                    } else {
+                        let memBytes = ProcessResourceProbe.currentProcessMemoryBytes()
+                        memFormatted = ProcessResourceProbe.formattedMemory(bytes: memBytes)
+                        memRatio = ProcessResourceProbe.memoryRatio(bytes: memBytes)
+                    }
+                    self.updateConnectionsCard(value: "\(connectionCount)", detail: "内存占用: \(memFormatted)")
+                    self.memoryValueLabel.stringValue = memFormatted
+                    self.memoryRingView.ratio = memRatio
+
+                    self.recentStatusPill.stringValue = self.isProxyRuntimeRunning() ? "运行正常" : "服务未启动"
+
+                    if apiConnections == nil {
+                        self.uploadValueLabel.stringValue = "—"
+                        self.downloadValueLabel.stringValue = "—"
+                    }
+                }
             }
         }
     }
-    
-    nonisolated func runProcessAndGetOutput(_ binary: String, args: [String]) -> String {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: binary)
-        proc.arguments = args
-        let pipe = Pipe()
-        proc.standardOutput = pipe
-        proc.standardError = pipe
-        do {
-            try proc.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            proc.waitUntilExit()
-            return String(data: data, encoding: .utf8) ?? ""
-        } catch {
-            return ""
+
+    func refreshVisibleConsoleUI() {
+        guard isConsoleWindowVisible else { return }
+        updateTrafficLabels()
+        syncRealtimeSpeedViews()
+        refreshHomeFeatureStatus()
+
+        if isProxyServiceActiveOrRequested() {
+            let activeNodeInfo = resolveActiveOutbound(proxiesObj: lastProxiesObj)
+            currentNodeNameLabel.stringValue = activeNodeInfo.name.isEmpty ? "（选择中…）" : activeNodeInfo.name
+            currentNodeAutoBadge.isHidden = !activeNodeInfo.isAuto
+            let activeDelay = nodes.first(where: { $0.tag == activeNodeInfo.name })?.delay ?? "—"
+            currentNodeDelayLabel.stringValue = activeDelay == "未测试" ? "—" : activeDelay
+            currentNodeDelayLabel.textColor = MD3.latencyTextColor(currentNodeDelayLabel.stringValue)
+        } else {
+            currentNodeNameLabel.stringValue = "未连接"
+            currentNodeAutoBadge.isHidden = true
+            currentNodeDelayLabel.stringValue = "—"
+            currentNodeDelayLabel.textColor = MD3.latencyTextColor("—")
         }
+
+        let memBytes = ProcessResourceProbe.currentProcessMemoryBytes()
+        let memFormatted = ProcessResourceProbe.formattedMemory(bytes: memBytes)
+        memoryValueLabel.stringValue = memFormatted
+        memoryRingView.ratio = ProcessResourceProbe.memoryRatio(bytes: memBytes)
+        let isRunning = isProxyRuntimeRunning()
+        recentStatusPill.stringValue = isRunning ? "运行正常" : "服务未启动"
+        if isRunning {
+            let displayCount = connections.isEmpty ? lastActiveConnectionCount : connections.count
+            updateConnectionsCard(value: "\(displayCount)", detail: "内存占用: \(memFormatted)")
+        } else {
+            updateConnectionsCard(value: "0", detail: "服务未运行")
+        }
+
+        refreshConnectionsTable()
+        if isLogsPageSelected() {
+            refreshLogDisplay()
+        }
+        if (pages?.selectedTabViewItem?.identifier as? String) == "rules" {
+            refreshRuleRowsFromCachesInBackground()
+        }
+        if loadedTabIndices.contains(1), nodeGroupsViewNeedsRefresh {
+            refreshNodeGroupsView()
+        }
+    }
+    
+    nonisolated func runProcessAndGetOutput(_ binary: String, args: [String], timeout: TimeInterval = 3.0) -> String {
+        TunServiceManager.runProcessAndGetOutput(binary, args: args, timeout: timeout)
     }
 
     func updateConnectionsCard(value: String, detail: String) {
