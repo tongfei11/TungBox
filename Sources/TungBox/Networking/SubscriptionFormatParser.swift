@@ -21,11 +21,17 @@ enum SubscriptionFormatParser {
             }
         }
 
-        // Try base64 → sing-box JSON
-        if let decoded = decodeBase64(trimmed),
-           let data = decoded.data(using: .utf8),
-           (try? JSONSerialization.jsonObject(with: data)) != nil {
-            return .singBoxJSON
+        // Try base64 → sing-box JSON or Clash YAML
+        if let decoded = decodeBase64(trimmed) {
+            let decodedTrimmed = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (decodedTrimmed.hasPrefix("{") || decodedTrimmed.hasPrefix("[")),
+               let data = decodedTrimmed.data(using: .utf8),
+               (try? JSONSerialization.jsonObject(with: data)) != nil {
+                return .singBoxJSON
+            }
+            if isClashYAML(decodedTrimmed) {
+                return .clashYAML
+            }
         }
 
         // Clash YAML
@@ -66,30 +72,43 @@ enum SubscriptionFormatParser {
         guard text.utf8.count <= SecurityLimits.subscriptionBytes else {
             throw SecurityLimitError.responseTooLarge(limit: SecurityLimits.subscriptionBytes)
         }
+        let resolvedText: String = {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !isClashYAML(trimmed), let decoded = decodeBase64(trimmed), isClashYAML(decoded) {
+                return decoded
+            }
+            return text
+        }()
+        guard resolvedText.utf8.count <= SecurityLimits.subscriptionBytes else {
+            throw SecurityLimitError.responseTooLarge(limit: SecurityLimits.subscriptionBytes)
+        }
         var skipped: [String: Int] = [:]
         // Preferred path: a real (zero-dependency) YAML parse that preserves nested
         // structures — tls/reality-opts/ws-opts/grpc-opts/smux/ech-opts/alpn arrays —
         // so protocol options aren't mangled by line-based heuristics.
-        if let doc = try parseYAMLDocument(text) as? [String: Any],
+        if let doc = try parseYAMLDocument(resolvedText) as? [String: Any],
            let rawProxies = (doc["proxies"] as? [Any]) ?? (doc["Proxy"] as? [Any]) {
             guard rawProxies.count <= SecurityLimits.maxProxyNodes else {
                 throw SecurityLimitError.tooManyProxyNodes(limit: SecurityLimits.maxProxyNodes)
             }
+            let globalClientFingerprint = (doc["global-client-fingerprint"] as? String
+                ?? doc["global_client_fingerprint"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             var proxies: [[String: Any]] = []
             for raw in rawProxies {
                 guard let dict = raw as? [String: Any] else { continue }
-                if let node = clashProxyToSingBox(dict) {
+                if let node = clashProxyToSingBox(dict, globalClientFingerprint: globalClientFingerprint) {
                     proxies.append(node)
                 } else {
-                    let rawType = ((dict["type"] as? String) ?? "unknown").lowercased()
-                    skipped[rawType, default: 0] += 1
+                    let reason = skippedTypeLabel(for: dict)
+                    skipped[reason, default: 0] += 1
                 }
             }
-            if !proxies.isEmpty { return (proxies, skipped) }
+            if !proxies.isEmpty || !skipped.isEmpty { return (proxies, skipped) }
         }
 
         // Legacy fallback: line-based parser (kept for odd inputs the YAML parse misses).
-        let lines = text.components(separatedBy: .newlines)
+        let lines = resolvedText.components(separatedBy: .newlines)
         var proxies: [[String: Any]] = []
         var current: [String: Any] = [:]
         var inProxies = false
@@ -162,11 +181,11 @@ enum SubscriptionFormatParser {
 
         var converted: [[String: Any]] = []
         for entry in proxies {
-            if let node = clashProxyToSingBox(entry) {
+            if let node = clashProxyToSingBox(entry, globalClientFingerprint: nil) {
                 converted.append(node)
             } else {
-                let rawType = ((entry["type"] as? String) ?? "unknown").lowercased()
-                skipped[rawType, default: 0] += 1
+                let reason = skippedTypeLabel(for: entry)
+                skipped[reason, default: 0] += 1
             }
         }
         return (converted, skipped)
@@ -210,8 +229,16 @@ enum SubscriptionFormatParser {
         return value
     }
 
-    private static func clashProxyToSingBox(_ clash: [String: Any]) -> [String: Any]? {
+    private static func clashProxyToSingBox(_ clash: [String: Any], globalClientFingerprint: String?) -> [String: Any]? {
         guard let type = (clash["type"] as? String)?.lowercased() else { return nil }
+
+        // Reject transports unsupported by sing-box rather than silently degrading to raw TCP.
+        let network = (clash["network"] as? String ?? "tcp").lowercased()
+        let unsupportedTransports: Set<String> = ["xhttp", "splithttp"]
+        if unsupportedTransports.contains(network) {
+            return nil
+        }
+
         // YAML path gives raw `name`; legacy path maps name→tag.
         let tag = clash["name"] as? String ?? clash["tag"] as? String ?? "\(type)-node"
         let server = clash["server"] as? String ?? ""
@@ -227,6 +254,15 @@ enum SubscriptionFormatParser {
             node["uuid"] = clash["uuid"] as? String ?? ""
             node["alter_id"] = clash["alterId"] as? Int ?? clash["alter_id"] as? Int ?? 0
             node["security"] = clash["cipher"] as? String ?? "auto"
+            if let gp = boolValue(clash["global-padding"] ?? clash["global_padding"]) {
+                node["global_padding"] = gp
+            }
+            if let al = boolValue(clash["authenticated-length"] ?? clash["authenticated_length"]) {
+                node["authenticated_length"] = al
+            }
+            if let pe = nonEmptyString(clash["packet-encoding"] ?? clash["packet_encoding"]) {
+                node["packet_encoding"] = pe
+            }
         case "vless":
             node["type"] = "vless"
             node["uuid"] = clash["uuid"] as? String ?? ""
@@ -241,118 +277,233 @@ enum SubscriptionFormatParser {
             node["type"] = "shadowsocks"
             node["method"] = clash["cipher"] as? String ?? clash["method"] as? String ?? "aes-256-gcm"
             node["password"] = clash["password"] as? String ?? ""
+            if let rawPlugin = nonEmptyString(clash["plugin"]) {
+                let pluginLower = rawPlugin.lowercased()
+                let pluginOpts = clash["plugin-opts"] ?? clash["plugin_opts"]
+                switch pluginLower {
+                case "obfs", "obfs-local", "simple-obfs":
+                    node["plugin"] = "obfs-local"
+                    if let optsStr = buildShadowsocksObfsOpts(pluginOpts) {
+                        node["plugin_opts"] = optsStr
+                    }
+                case "v2ray-plugin":
+                    node["plugin"] = "v2ray-plugin"
+                    if let optsStr = buildShadowsocksV2rayPluginOpts(pluginOpts) {
+                        node["plugin_opts"] = optsStr
+                    }
+                default:
+                    // Unsupported SS plugins (e.g. shadow-tls/restls) cannot be passed directly to sing-box ss plugin.
+                    return nil
+                }
+            }
+            if let uot = boolValue(clash["udp-over-tcp"] ?? clash["uot"]), uot {
+                if let version = intValue(clash["udp-over-tcp-version"]) {
+                    node["udp_over_tcp"] = ["enabled": true, "version": version]
+                } else {
+                    node["udp_over_tcp"] = true
+                }
+            }
         case "hysteria2", "hy2":
             node["type"] = "hysteria2"
             node["password"] = clash["password"] as? String ?? clash["auth"] as? String ?? ""
-            if let obfsType = clash["obfs"] as? String {
+            if let obfsType = nonEmptyString(clash["obfs"]) {
                 node["obfs"] = [
                     "type": obfsType,
-                    "password": clash["obfs-password"] as? String ?? ""
+                    "password": clash["obfs-password"] as? String ?? clash["obfs_password"] as? String ?? ""
                 ]
             }
-            if let up = clash["up"] as? String ?? clash["up_mbps"] as? String {
-                if let upVal = parseMbps(up) { node["up_mbps"] = upVal }
-            } else if let upInt = clash["up"] as? Int ?? clash["up_mbps"] as? Int {
-                node["up_mbps"] = upInt
+            if let up = parseMbpsValue(clash["up"] ?? clash["up_mbps"]) { node["up_mbps"] = up }
+            if let down = parseMbpsValue(clash["down"] ?? clash["down_mbps"]) { node["down_mbps"] = down }
+            if let ports = parsePortHoppingRanges(clash["ports"] ?? clash["server_ports"]) {
+                node["server_ports"] = ports
             }
-            if let down = clash["down"] as? String ?? clash["down_mbps"] as? String {
-                if let downVal = parseMbps(down) { node["down_mbps"] = downVal }
-            } else if let downInt = clash["down"] as? Int ?? clash["down_mbps"] as? Int {
-                node["down_mbps"] = downInt
+            if let hop = formatDurationSeconds(clash["hop-interval"] ?? clash["hop_interval"]) {
+                node["hop_interval"] = hop
             }
         case "hysteria":
-            // Hysteria v1（与 hy2 不同：auth_str + 字符串 obfs + 整数 mbps）
+            // Hysteria v1（与 hy2 不同：auth_str/auth + 字符串 obfs + 整数 mbps）
             node["type"] = "hysteria"
-            if let authStr = clash["auth-str"] as? String ?? clash["auth_str"] as? String ?? clash["password"] as? String, !authStr.isEmpty {
+            if let authStr = nonEmptyString(clash["auth-str"] ?? clash["auth_str"] ?? clash["password"]) {
                 node["auth_str"] = authStr
+            } else if let authB64 = nonEmptyString(clash["auth"]) {
+                node["auth"] = authB64
             }
-            if let obfs = clash["obfs"] as? String, !obfs.isEmpty { node["obfs"] = obfs }
-            if let up = clash["up"] as? String ?? clash["up_mbps"] as? String {
-                if let v = parseMbps(up) { node["up_mbps"] = v }
-            } else if let upInt = clash["up"] as? Int ?? clash["up_mbps"] as? Int {
-                node["up_mbps"] = upInt
+            if let obfs = nonEmptyString(clash["obfs"]) { node["obfs"] = obfs }
+            if let up = parseMbpsValue(clash["up"] ?? clash["up_mbps"]) { node["up_mbps"] = up }
+            if let down = parseMbpsValue(clash["down"] ?? clash["down_mbps"]) { node["down_mbps"] = down }
+            if let ports = parsePortHoppingRanges(clash["ports"] ?? clash["server_ports"]) {
+                node["server_ports"] = ports
             }
-            if let down = clash["down"] as? String ?? clash["down_mbps"] as? String {
-                if let v = parseMbps(down) { node["down_mbps"] = v }
-            } else if let downInt = clash["down"] as? Int ?? clash["down_mbps"] as? Int {
-                node["down_mbps"] = downInt
+            if let hop = formatDurationSeconds(clash["hop-interval"] ?? clash["hop_interval"]) {
+                node["hop_interval"] = hop
+            }
+            if let rwc = intValue(clash["recv-window-conn"] ?? clash["recv_window_conn"]) {
+                node["recv_window_conn"] = rwc
+            }
+            if let rw = intValue(clash["recv-window"] ?? clash["recv_window"]) {
+                node["recv_window"] = rw
+            }
+            if boolValue(clash["disable-mtu-discovery"] ?? clash["disable_mtu_discovery"]) == true {
+                node["disable_mtu_discovery"] = true
             }
         case "tuic":
             node["type"] = "tuic"
             node["uuid"] = clash["uuid"] as? String ?? ""
             node["password"] = clash["password"] as? String ?? ""
-            if let cc = clash["congestion-controller"] as? String ?? clash["congestion_control"] as? String, !cc.isEmpty {
+            if let cc = nonEmptyString(clash["congestion-controller"] ?? clash["congestion_control"]) {
                 node["congestion_control"] = cc
             }
-            if let urm = clash["udp-relay-mode"] as? String ?? clash["udp_relay_mode"] as? String, !urm.isEmpty {
+            if let urm = nonEmptyString(clash["udp-relay-mode"] ?? clash["udp_relay_mode"]) {
                 node["udp_relay_mode"] = urm
             }
-            if (clash["reduce-rtt"] as? Bool) == true || (clash["zero-rtt-handshake"] as? Bool) == true {
+            if boolValue(clash["reduce-rtt"] ?? clash["zero-rtt-handshake"] ?? clash["zero_rtt_handshake"]) == true {
                 node["zero_rtt_handshake"] = true
+            }
+            if boolValue(clash["udp-over-stream"] ?? clash["udp_over_stream"]) == true {
+                node["udp_over_stream"] = true
+            }
+            if let hb = formatDurationMilliseconds(clash["heartbeat-interval"] ?? clash["heartbeat"]) {
+                node["heartbeat"] = hb
             }
         case "anytls":
             node["type"] = "anytls"
             node["password"] = clash["password"] as? String ?? ""
+            if let check = formatDurationSeconds(clash["idle-session-check-interval"] ?? clash["idle_session_check_interval"]) {
+                node["idle_session_check_interval"] = check
+            }
+            if let timeout = formatDurationSeconds(clash["idle-session-timeout"] ?? clash["idle_session_timeout"]) {
+                node["idle_session_timeout"] = timeout
+            }
+            if let minIdle = intValue(clash["min-idle-session"] ?? clash["min_idle_session"]) {
+                node["min_idle_session"] = minIdle
+            }
         case "naive":
             node["type"] = "naive"
-            node["username"] = clash["username"] as? String ?? ""
-            node["password"] = clash["password"] as? String ?? ""
-        case "http", "socks", "socks5":
-            node["type"] = (type == "socks5") ? "socks" : type
-            node["username"] = clash["username"] as? String ?? ""
-            node["password"] = clash["password"] as? String ?? ""
+            if let username = nonEmptyString(clash["username"]) { node["username"] = username }
+            if let password = nonEmptyString(clash["password"]) { node["password"] = password }
+            if let concurrency = intValue(clash["insecure-concurrency"] ?? clash["insecure_concurrency"]), concurrency > 0 {
+                node["insecure_concurrency"] = concurrency
+            }
+            if boolValue(clash["udp-over-tcp"] ?? clash["udp_over_tcp"]) == true {
+                node["udp_over_tcp"] = true
+            }
+            if boolValue(clash["quic"]) == true {
+                node["quic"] = true
+            }
+            if let qcc = nonEmptyString(clash["quic-congestion-control"] ?? clash["quic_congestion_control"]) {
+                node["quic_congestion_control"] = qcc
+            }
+            if let headers = stringHeaders(clash["extra-headers"] ?? clash["extra_headers"] ?? clash["headers"]), !headers.isEmpty {
+                node["extra_headers"] = headers
+            }
+        case "shadowtls":
+            node["type"] = "shadowtls"
+            if let version = intValue(clash["version"]) { node["version"] = version }
+            if let password = nonEmptyString(clash["password"]) { node["password"] = password }
+        case "http":
+            node["type"] = "http"
+            if let username = nonEmptyString(clash["username"]) { node["username"] = username }
+            if let password = nonEmptyString(clash["password"]) { node["password"] = password }
+            if let path = nonEmptyString(clash["path"]) { node["path"] = path }
+            if let headers = stringHeaders(clash["headers"]), !headers.isEmpty {
+                node["headers"] = headers
+            }
+        case "socks", "socks5":
+            node["type"] = "socks"
+            if let username = nonEmptyString(clash["username"]) { node["username"] = username }
+            if let password = nonEmptyString(clash["password"]) { node["password"] = password }
+            if let version = nonEmptyString(clash["version"]) { node["version"] = version }
+            if boolValue(clash["udp-over-tcp"] ?? clash["udp_over_tcp"]) == true {
+                node["udp_over_tcp"] = true
+            }
         default:
             return nil
         }
 
-        // TLS —— tuic/hy2/hy1/anytls/naive 协议本身强制 TLS，即使订阅没写 tls 字段也要建。
-        let tlsMandatory: Set<String> = ["tuic", "hysteria2", "hysteria", "anytls", "naive"]
+        let sbType = node["type"] as? String ?? ""
+
+        // Common dialer / network fields
+        let quicTypes: Set<String> = ["hysteria", "hysteria2", "tuic"]
+        if !quicTypes.contains(sbType), boolValue(clash["udp"]) == false {
+            node["network"] = "tcp"
+        }
+        if let dialerProxy = nonEmptyString(clash["dialer-proxy"] ?? clash["dialer_proxy"]) {
+            node["detour"] = dialerProxy
+        }
+        if boolValue(clash["tfo"] ?? clash["tcp-fast-open"] ?? clash["tcp_fast_open"]) == true {
+            node["tcp_fast_open"] = true
+        }
+        if boolValue(clash["mptcp"] ?? clash["tcp-multi-path"] ?? clash["tcp_multi_path"]) == true {
+            node["tcp_multi_path"] = true
+        }
+
+        // TLS —— trojan/tuic/hy2/hy1/anytls/naive/shadowtls 协议本身强制 TLS；
+        // 配了 reality-opts 时也强制开启 TLS；socks 不支持 TLS 字段。
+        let tlsMandatory: Set<String> = ["trojan", "tuic", "hysteria2", "hysteria", "anytls", "naive", "shadowtls"]
+        let realityOpts = clash["reality-opts"] as? [String: Any] ?? [:]
+        let realityPublicKey = (realityOpts["public-key"] as? String ?? realityOpts["public_key"] as? String
+            ?? clash["public-key"] as? String ?? clash["public_key"] as? String) ?? ""
+        let tlsSupported = sbType != "socks"
         let tls: Bool = {
-            if tlsMandatory.contains(node["type"] as? String ?? "") { return true }
-            if let b = clash["tls"] as? Bool { return b }
-            if let s = clash["tls"] as? String { return s.lowercased() == "true" }
+            guard tlsSupported else { return false }
+            if tlsMandatory.contains(sbType) { return true }
+            if !realityPublicKey.isEmpty { return true }
+            if let b = boolValue(clash["tls"]) { return b }
             return false
         }()
         if tls {
-            let sni = clash["servername"] as? String ?? clash["sni"] as? String ?? clash["peer"] as? String ?? server
+            let sni = nonEmptyString(clash["servername"] ?? clash["sni"] ?? clash["peer"]) ?? server
             var tlsConfig: [String: Any] = ["enabled": true, "server_name": sni]
-            if (clash["skip-cert-verify"] as? Bool) == true || (clash["insecure"] as? Bool) == true {
+            if boolValue(clash["skip-cert-verify"] ?? clash["insecure"]) == true {
                 tlsConfig["insecure"] = true
+            }
+            if boolValue(clash["disable-sni"] ?? clash["disable_sni"]) == true {
+                tlsConfig["disable_sni"] = true
             }
 
             // ALPN（数组 / 逗号串 / 带括号字符串都兼容；tuic 默认 h3）
             if let alpn = parseAlpn(clash["alpn"]), !alpn.isEmpty {
                 tlsConfig["alpn"] = alpn
-            } else if (node["type"] as? String) == "tuic" {
+            } else if sbType == "tuic" {
                 tlsConfig["alpn"] = ["h3"]   // tuic 不带 alpn 基本握手失败
             }
 
-            // uTLS 指纹（client-fingerprint 是 Clash 顶层字段）
-            if let fingerprint = clash["client-fingerprint"] as? String ?? clash["client_fingerprint"] as? String ?? clash["fingerprint"] as? String, !fingerprint.isEmpty {
+            // uTLS 指纹：优先节点级 client-fingerprint，其次顶层 global-client-fingerprint。
+            // 注意 Clash 的 `fingerprint` 通常是 TLS 证书 SHA256 Pinning，仅当其看起来是
+            // 合法 uTLS 浏览器名时才兜底，避免把 64 位 hex 哈希误写入 utls.fingerprint。
+            let nodeUtlsFP = nonEmptyString(clash["client-fingerprint"] ?? clash["client_fingerprint"])
+                ?? (nonEmptyString(clash["fingerprint"]).flatMap { isLikelyUtlsFingerprint($0) ? $0 : nil })
+                ?? nonEmptyString(globalClientFingerprint)
+            if let fingerprint = nodeUtlsFP {
                 tlsConfig["utls"] = ["enabled": true, "fingerprint": fingerprint]
             }
 
             // Reality（Clash.Meta 用 reality-opts 嵌套；也兼容顶层 public-key）
-            let realityOpts = clash["reality-opts"] as? [String: Any] ?? [:]
-            let publicKey = (realityOpts["public-key"] as? String ?? realityOpts["public_key"] as? String
-                ?? clash["public-key"] as? String ?? clash["public_key"] as? String) ?? ""
-            if !publicKey.isEmpty {
-                var reality: [String: Any] = ["enabled": true, "public_key": publicKey]
+            if !realityPublicKey.isEmpty {
+                var reality: [String: Any] = ["enabled": true, "public_key": realityPublicKey]
                 if let shortId = realityOpts["short-id"] as? String ?? realityOpts["short_id"] as? String
                     ?? clash["short-id"] as? String ?? clash["short_id"] as? String {
                     reality["short_id"] = shortId
                 }
                 tlsConfig["reality"] = reality
+                // sing-box 要求 Reality 必须启用 uTLS，若节点和全局都没指定则兜底 chrome。
+                if tlsConfig["utls"] == nil {
+                    tlsConfig["utls"] = ["enabled": true, "fingerprint": "chrome"]
+                }
             }
 
-            // ECH（ech-opts.enable + 可选 config）→ 加密 ClientHello
+            // ECH（ech-opts.enable + 可选 config/query-server-name）→ 加密 ClientHello
             if let ech = clash["ech-opts"] as? [String: Any],
-               (ech["enable"] as? Bool) == true || (ech["enabled"] as? Bool) == true {
+               boolValue(ech["enable"] ?? ech["enabled"]) == true {
                 var echCfg: [String: Any] = ["enabled": true]
-                if let cfg = ech["config"] as? String, !cfg.isEmpty { echCfg["config"] = [cfg] }
-                else if let cfgArr = ech["config"] as? [Any] {
-                    let arr = cfgArr.compactMap { $0 as? String }
+                if let cfg = nonEmptyString(ech["config"]) {
+                    echCfg["config"] = [cfg]
+                } else if let cfgArr = ech["config"] as? [Any] {
+                    let arr = cfgArr.compactMap { $0 as? String }.filter { !$0.isEmpty }
                     if !arr.isEmpty { echCfg["config"] = arr }
+                }
+                if let qsn = nonEmptyString(ech["query-server-name"] ?? ech["query_server_name"]) {
+                    echCfg["query_server_name"] = qsn
                 }
                 tlsConfig["ech"] = echCfg
             }
@@ -360,57 +511,97 @@ enum SubscriptionFormatParser {
             node["tls"] = tlsConfig
         }
 
-        // Network / transport（支持 ws / grpc / http(h2) / httpupgrade，嵌套 *-opts）
-        let network = (clash["network"] as? String ?? "tcp").lowercased()
+        // Network / transport（支持 ws / httpupgrade / http(h2) / grpc，嵌套 *-opts）
         switch network {
         case "ws":
             let opts = clash["ws-opts"] as? [String: Any] ?? [:]
-            var transport: [String: Any] = ["type": "ws"]
-            transport["path"] = opts["path"] as? String ?? clash["ws-path"] as? String ?? clash["path"] as? String ?? "/"
-            if let host = wsHost(opts: opts, clash: clash) { transport["headers"] = ["Host": host] }
-            if let maxEarly = opts["max-early-data"] as? Int { transport["max_early_data"] = maxEarly }
-            if let edh = opts["early-data-header-name"] as? String, !edh.isEmpty { transport["early_data_header_name"] = edh }
-            node["transport"] = transport
+            if boolValue(opts["v2ray-http-upgrade"] ?? opts["v2ray_http_upgrade"]) == true {
+                // Clash Meta 常用 network: ws + ws-opts.v2ray-http-upgrade: true 表示 HTTPUpgrade
+                var transport: [String: Any] = ["type": "httpupgrade"]
+                transport["path"] = nonEmptyString(opts["path"] ?? clash["ws-path"] ?? clash["path"]) ?? "/"
+                var headers = wsHeaders(opts: opts, clash: clash)
+                if let host = headers.removeValue(forKey: "Host") ?? headers.removeValue(forKey: "host") ?? wsHost(opts: opts, clash: clash) {
+                    transport["host"] = host
+                }
+                if !headers.isEmpty { transport["headers"] = headers }
+                node["transport"] = transport
+            } else {
+                var transport: [String: Any] = ["type": "ws"]
+                transport["path"] = nonEmptyString(opts["path"] ?? clash["ws-path"] ?? clash["path"]) ?? "/"
+                let headers = wsHeaders(opts: opts, clash: clash)
+                if !headers.isEmpty { transport["headers"] = headers }
+                if let maxEarly = intValue(opts["max-early-data"] ?? opts["max_early_data"]) {
+                    transport["max_early_data"] = maxEarly
+                }
+                if let edh = nonEmptyString(opts["early-data-header-name"] ?? opts["early_data_header_name"]) {
+                    transport["early_data_header_name"] = edh
+                }
+                node["transport"] = transport
+            }
         case "httpupgrade":
             let opts = clash["httpupgrade-opts"] as? [String: Any] ?? clash["ws-opts"] as? [String: Any] ?? [:]
             var transport: [String: Any] = ["type": "httpupgrade"]
-            transport["path"] = opts["path"] as? String ?? clash["path"] as? String ?? "/"
-            if let host = wsHost(opts: opts, clash: clash) { transport["host"] = host }
+            transport["path"] = nonEmptyString(opts["path"] ?? clash["path"]) ?? "/"
+            var headers = wsHeaders(opts: opts, clash: clash)
+            if let host = headers.removeValue(forKey: "Host") ?? headers.removeValue(forKey: "host") ?? wsHost(opts: opts, clash: clash) {
+                transport["host"] = host
+            }
+            if !headers.isEmpty { transport["headers"] = headers }
             node["transport"] = transport
         case "h2", "http":
             let opts = clash["h2-opts"] as? [String: Any] ?? clash["http-opts"] as? [String: Any] ?? [:]
             var transport: [String: Any] = ["type": "http"]
             if let hosts = opts["host"] as? [Any] {
-                let arr = hosts.compactMap { $0 as? String }
+                let arr = hosts.compactMap { $0 as? String }.filter { !$0.isEmpty }
                 if !arr.isEmpty { transport["host"] = arr }
-            } else if let host = opts["host"] as? String ?? clash["host"] as? String, !host.isEmpty {
+            } else if let host = nonEmptyString(opts["host"] ?? clash["host"]) {
                 transport["host"] = [host]
             }
-            if let path = opts["path"] as? String, !path.isEmpty { transport["path"] = path }
+            if let path = firstNonEmptyString(opts["path"]) {
+                transport["path"] = path
+            }
+            if let method = nonEmptyString(opts["method"]) {
+                transport["method"] = method
+            }
+            if let headers = stringHeaders(opts["headers"]), !headers.isEmpty {
+                transport["headers"] = headers
+            }
             node["transport"] = transport
         case "grpc":
             let opts = clash["grpc-opts"] as? [String: Any] ?? [:]
             let svc = opts["grpc-service-name"] as? String ?? clash["grpc-service-name"] as? String ?? clash["grpc-service"] as? String ?? ""
-            node["transport"] = ["type": "grpc", "service_name": svc]
+            var transport: [String: Any] = ["type": "grpc", "service_name": svc]
+            if let idle = formatDurationSeconds(opts["idle-timeout"] ?? opts["idle_timeout"]) {
+                transport["idle_timeout"] = idle
+            }
+            if let ping = formatDurationSeconds(opts["ping-timeout"] ?? opts["ping_timeout"]) {
+                transport["ping_timeout"] = ping
+            }
+            if boolValue(opts["permit-without-stream"] ?? opts["permit_without_stream"]) == true {
+                transport["permit_without_stream"] = true
+            }
+            node["transport"] = transport
         default: break
         }
 
-        // Multiplex（smux）—— 只对流式(TCP)协议；hy2/tuic 是 QUIC 原生复用，不加。
+        // Multiplex（smux）—— 只对流式(TCP)协议；hy2/tuic 是 QUIC 原生复用；VLESS Vision 禁止同时开 multiplex。
         let muxCapable: Set<String> = ["vmess", "vless", "trojan", "shadowsocks"]
-        if muxCapable.contains(node["type"] as? String ?? ""),
+        let isVlessVision = sbType == "vless" && ((node["flow"] as? String)?.lowercased().contains("vision") == true)
+        if muxCapable.contains(sbType), !isVlessVision,
            let smux = clash["smux"] as? [String: Any],
-           (smux["enabled"] as? Bool) == true {
+           boolValue(smux["enabled"]) == true {
             var mux: [String: Any] = ["enabled": true]
-            if let proto = smux["protocol"] as? String, !proto.isEmpty { mux["protocol"] = proto }
-            if let v = smux["max-connections"] as? Int ?? smux["max_connections"] as? Int { mux["max_connections"] = v }
-            if let v = smux["min-streams"] as? Int ?? smux["min_streams"] as? Int { mux["min_streams"] = v }
-            if let v = smux["max-streams"] as? Int ?? smux["max_streams"] as? Int { mux["max_streams"] = v }
-            if (smux["padding"] as? Bool) == true { mux["padding"] = true }
+            if let proto = nonEmptyString(smux["protocol"]) { mux["protocol"] = proto }
+            if let v = intValue(smux["max-connections"] ?? smux["max_connections"]) { mux["max_connections"] = v }
+            if let v = intValue(smux["min-streams"] ?? smux["min_streams"]) { mux["min_streams"] = v }
+            if let v = intValue(smux["max-streams"] ?? smux["max_streams"]) { mux["max_streams"] = v }
+            if boolValue(smux["padding"]) == true { mux["padding"] = true }
+            if boolValue(smux["only-tcp"] ?? smux["only_tcp"]) == true { mux["only_tcp"] = true }
             if let brutal = smux["brutal-opts"] as? [String: Any] ?? smux["brutal"] as? [String: Any],
-               (brutal["enabled"] as? Bool) == true {
+               boolValue(brutal["enabled"]) == true {
                 var b: [String: Any] = ["enabled": true]
-                if let up = brutal["up"] as? Int { b["up_mbps"] = up } else if let up = brutal["up"] as? String, let v = parseMbps(up) { b["up_mbps"] = v }
-                if let down = brutal["down"] as? Int { b["down_mbps"] = down } else if let down = brutal["down"] as? String, let v = parseMbps(down) { b["down_mbps"] = v }
+                if let up = parseMbpsValue(brutal["up"]) { b["up_mbps"] = up }
+                if let down = parseMbpsValue(brutal["down"]) { b["down_mbps"] = down }
                 mux["brutal"] = b
             }
             node["multiplex"] = mux
@@ -521,6 +712,13 @@ enum SubscriptionFormatParser {
             return arr
         }
 
+        // Scalar block (e.g. sequence item like `- h2` or `- /stream`)
+        if topLevelColonIndex(first) == nil {
+            try budget.consume()
+            i += 1
+            return parseScalar(first)
+        }
+
         // Mapping
         var map: [String: Any] = [:]
         while i < lines.count, lines[i].indent == base {
@@ -530,8 +728,10 @@ enum SubscriptionFormatParser {
             let rest = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespaces)
             i += 1
             if rest.isEmpty {
-                if i < lines.count, lines[i].indent > base {
-                    map[key] = try parseYAMLBlock(lines, &i, parentIndent: base, depth: depth + 1, budget: budget)
+                if i < lines.count,
+                   (lines[i].indent > base || (lines[i].indent == base && (lines[i].content == "-" || lines[i].content.hasPrefix("- ")))) {
+                    let childParentIndent = lines[i].indent == base ? base - 1 : base
+                    map[key] = try parseYAMLBlock(lines, &i, parentIndent: childParentIndent, depth: depth + 1, budget: budget)
                 } else {
                     try budget.consume()
                     map[key] = ""
@@ -674,6 +874,93 @@ enum SubscriptionFormatParser {
         return nil
     }
 
+    private static func skippedTypeLabel(for clash: [String: Any]) -> String {
+        let rawType = ((clash["type"] as? String) ?? "unknown").lowercased()
+        if let network = (clash["network"] as? String)?.lowercased(),
+           ["xhttp", "splithttp"].contains(network) {
+            return network
+        }
+        if (rawType == "ss" || rawType == "shadowsocks"),
+           let plugin = nonEmptyString(clash["plugin"])?.lowercased(),
+           !["obfs", "obfs-local", "simple-obfs", "v2ray-plugin"].contains(plugin) {
+            return "ss+\(plugin)"
+        }
+        return rawType
+    }
+
+    private static func nonEmptyString(_ value: Any?) -> String? {
+        guard let str = value as? String else { return nil }
+        let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private static func firstNonEmptyString(_ value: Any?) -> String? {
+        if let str = nonEmptyString(value) { return str }
+        if let arr = value as? [Any] {
+            for item in arr {
+                if let str = nonEmptyString(item) { return str }
+            }
+        }
+        return nil
+    }
+
+    private static func boolValue(_ value: Any?) -> Bool? {
+        if let b = value as? Bool { return b }
+        if let s = value as? String {
+            switch s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true": return true
+            case "false": return false
+            default: return nil
+            }
+        }
+        return nil
+    }
+
+    private static func intValue(_ value: Any?) -> Int? {
+        if let n = value as? Int { return n }
+        if let s = value as? String { return Int(s.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        return nil
+    }
+
+    private static func isLikelyUtlsFingerprint(_ value: String) -> Bool {
+        let lower = value.lowercased()
+        let known: Set<String> = [
+            "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq", "random", "randomized"
+        ]
+        if known.contains(lower) { return true }
+        // Reject hex certificate pinning digests (e.g. SHA256 64-hex or colon-separated hex).
+        let stripped = lower.replacingOccurrences(of: ":", with: "")
+        if stripped.count >= 32, stripped.allSatisfy({ $0.isHexDigit }) {
+            return false
+        }
+        return false
+    }
+
+    private static func stringHeaders(_ value: Any?) -> [String: String]? {
+        guard let dict = value as? [String: Any] else { return nil }
+        var out: [String: String] = [:]
+        for (k, v) in dict {
+            let key = k.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            if let s = v as? String, !s.isEmpty {
+                out[key] = s
+            } else if let arr = v as? [Any], let first = arr.compactMap({ $0 as? String }).first, !first.isEmpty {
+                out[key] = first
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    /// Resolve all ws/httpupgrade headers from nested or flat Clash fields.
+    private static func wsHeaders(opts: [String: Any], clash: [String: Any]) -> [String: String] {
+        var headers = stringHeaders(opts["headers"]) ?? stringHeaders(clash["ws-headers"]) ?? [:]
+        let hasHost = headers.keys.contains { $0.lowercased() == "host" }
+        if !hasHost, let host = wsHost(opts: opts, clash: clash) {
+            headers["Host"] = host
+        }
+        return headers
+    }
+
     /// Resolve the ws/httpupgrade Host header from nested or flat Clash fields.
     private static func wsHost(opts: [String: Any], clash: [String: Any]) -> String? {
         if let headers = opts["headers"] as? [String: Any],
@@ -700,12 +987,103 @@ enum SubscriptionFormatParser {
         return nil
     }
 
+    private static func buildShadowsocksObfsOpts(_ raw: Any?) -> String? {
+        if let str = nonEmptyString(raw) { return str }
+        guard let opts = raw as? [String: Any] else { return nil }
+        var parts: [String] = []
+        if let mode = nonEmptyString(opts["mode"]) { parts.append("obfs=\(mode)") }
+        if let host = nonEmptyString(opts["host"]) { parts.append("obfs-host=\(host)") }
+        if let path = nonEmptyString(opts["path"]) { parts.append("obfs-uri=\(path)") }
+        return parts.isEmpty ? nil : parts.joined(separator: ";")
+    }
+
+    private static func buildShadowsocksV2rayPluginOpts(_ raw: Any?) -> String? {
+        if let str = nonEmptyString(raw) { return str }
+        guard let opts = raw as? [String: Any] else { return nil }
+        var parts: [String] = []
+        let mode = nonEmptyString(opts["mode"]) ?? "websocket"
+        parts.append("mode=\(mode)")
+        if boolValue(opts["tls"]) == true { parts.append("tls") }
+        if let host = nonEmptyString(opts["host"]) { parts.append("host=\(host)") }
+        if let path = nonEmptyString(opts["path"]) { parts.append("path=\(path)") }
+        if let mux = boolValue(opts["mux"]) { parts.append("mux=\(mux ? 1 : 0)") }
+        if boolValue(opts["skip-cert-verify"]) == true { parts.append("insecure") }
+        return parts.isEmpty ? nil : parts.joined(separator: ";")
+    }
+
+    /// Convert Clash port hopping syntax (e.g. "20000-30000,40000" or ["20000-30000"])
+    /// into sing-box `server_ports` array (e.g. ["20000:30000", "40000:40000"]).
+    private static func parsePortHoppingRanges(_ raw: Any?) -> [String]? {
+        var tokens: [String] = []
+        if let s = nonEmptyString(raw) {
+            tokens = s.components(separatedBy: CharacterSet(charactersIn: ",/")).map { $0.trimmingCharacters(in: .whitespaces) }
+        } else if let arr = raw as? [Any] {
+            for item in arr {
+                if let s = nonEmptyString(item) {
+                    tokens.append(contentsOf: s.components(separatedBy: CharacterSet(charactersIn: ",/")).map { $0.trimmingCharacters(in: .whitespaces) })
+                } else if let n = item as? Int {
+                    tokens.append("\(n)")
+                }
+            }
+        }
+        var ranges: [String] = []
+        for token in tokens where !token.isEmpty {
+            if token.contains(":") {
+                ranges.append(token)
+            } else if token.contains("-") {
+                let parts = token.split(separator: "-", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if parts.count == 2, let a = Int(parts[0]), let b = Int(parts[1]), a > 0, b >= a {
+                    ranges.append("\(a):\(b)")
+                }
+            } else if let p = Int(token), p > 0 {
+                ranges.append("\(p):\(p)")
+            }
+        }
+        return ranges.isEmpty ? nil : ranges
+    }
+
+    private static func formatDurationSeconds(_ raw: Any?) -> String? {
+        if let n = raw as? Int, n > 0 { return "\(n)s" }
+        if let s = nonEmptyString(raw) {
+            if let n = Int(s), n > 0 { return "\(n)s" }
+            return s
+        }
+        return nil
+    }
+
+    private static func formatDurationMilliseconds(_ raw: Any?) -> String? {
+        if let n = raw as? Int, n > 0 {
+            return n % 1000 == 0 ? "\(n / 1000)s" : "\(n)ms"
+        }
+        if let s = nonEmptyString(raw) {
+            if let n = Int(s), n > 0 {
+                return n % 1000 == 0 ? "\(n / 1000)s" : "\(n)ms"
+            }
+            return s
+        }
+        return nil
+    }
+
+    private static func parseMbpsValue(_ raw: Any?) -> Int? {
+        if let n = raw as? Int { return n }
+        if let d = raw as? Double { return Int(d.rounded()) }
+        if let s = raw as? String { return parseMbps(s) }
+        return nil
+    }
+
     private static func parseMbps(_ text: String) -> Int? {
-        let cleaned = text.lowercased()
+        let lower = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let isGbps = lower.contains("gbps") || (lower.hasSuffix("g") && !lower.contains("mbps"))
+        let cleaned = lower
+            .replacingOccurrences(of: "gbps", with: "")
             .replacingOccurrences(of: "mbps", with: "")
+            .replacingOccurrences(of: "g", with: "")
             .replacingOccurrences(of: "m", with: "")
             .trimmingCharacters(in: .whitespaces)
-        return Int(cleaned)
+        if let n = Double(cleaned) {
+            return Int((isGbps ? n * 1000 : n).rounded())
+        }
+        return nil
     }
 }
 

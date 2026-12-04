@@ -338,16 +338,26 @@ enum SubscriptionImporter {
 
         var result: [[String: Any]] = []
         var seen = Set<String>()
+        var tagRenameMap: [String: String] = [:]
 
         for outbound in outbounds {
-            appendNode(outbound, to: &result, seen: &seen)
+            appendNode(outbound, to: &result, seen: &seen, tagRenameMap: &tagRenameMap)
         }
 
         for outbound in outbounds {
             guard let refs = outbound["outbounds"] as? [String] else { continue }
             for ref in refs {
                 if let node = outboundByTag[ref], !seen.contains(ref) {
-                    appendNode(node, to: &result, seen: &seen)
+                    appendNode(node, to: &result, seen: &seen, tagRenameMap: &tagRenameMap)
+                }
+            }
+        }
+
+        if !tagRenameMap.isEmpty {
+            for idx in result.indices {
+                if let detour = result[idx]["detour"] as? String,
+                   let mapped = tagRenameMap[detour] {
+                    result[idx]["detour"] = mapped
                 }
             }
         }
@@ -355,14 +365,23 @@ enum SubscriptionImporter {
         return result
     }
 
-    private static func appendNode(_ outbound: [String: Any], to result: inout [[String: Any]], seen: inout Set<String>) {
+    private static func appendNode(
+        _ outbound: [String: Any],
+        to result: inout [[String: Any]],
+        seen: inout Set<String>,
+        tagRenameMap: inout [String: String]
+    ) {
         guard let type = outbound["type"] as? String,
               isNodeOutbound(type),
               isUsableNode(outbound),
               !isFakeInfoNode(outbound) else { return }
 
         var node = outbound
-        let tag = uniqueTag(normalizedTag(node["tag"] as? String, type: type, server: node["server"] as? String, index: result.count), seen: seen)
+        let rawTag = normalizedTag(node["tag"] as? String, type: type, server: node["server"] as? String, index: result.count)
+        let tag = uniqueTag(rawTag, seen: seen)
+        if tag != rawTag, tagRenameMap[rawTag] == nil {
+            tagRenameMap[rawTag] = tag
+        }
         node["tag"] = tag
         result.append(node)
         seen.insert(tag)
@@ -389,7 +408,7 @@ enum SubscriptionImporter {
     }
 
     private static func isNodeOutbound(_ type: String) -> Bool {
-        let nonNodeTypes = Set(["direct", "block", "dns", "selector", "urltest", "url-test"])
+        let nonNodeTypes = Set(["direct", "block", "dns", "selector", "urltest", "url-test", "fallback"])
         return !nonNodeTypes.contains(type.lowercased())
     }
 
