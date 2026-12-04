@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 
 enum TungBoxVersion {
-    static let release = "0.4.1"
+    static let release = "0.5.0"
     static let build = "0323"
     static let current = "\(release)(\(build))"
     static let display = "TungBox v\(current)"
