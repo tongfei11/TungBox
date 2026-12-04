@@ -217,4 +217,253 @@ final class SubscriptionTests: XCTestCase {
         } while !didFire && Date() < deadline
         XCTAssertTrue(didFire)
     }
+
+    // MARK: - Clash YAML Parameter Fidelity
+
+    func testClashTrojanImplicitTLSAndGlobalClientFingerprint() throws {
+        let yaml = """
+        global-client-fingerprint: firefox
+        proxies:
+          - name: Trojan-Default-TLS
+            type: trojan
+            server: trojan.example.com
+            port: 443
+            password: secret
+            sni: sni.example.com
+            skip-cert-verify: true
+            alpn:
+              - h2
+              - http/1.1
+            udp: false
+            dialer-proxy: Relay-1
+            tfo: true
+            mptcp: true
+          - name: Trojan-Cert-Pin
+            type: trojan
+            server: pin.example.com
+            port: 443
+            password: secret
+            fingerprint: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        """
+        let nodes = try SubscriptionFormatParser.parseClashProxies(yaml)
+        XCTAssertEqual(nodes.count, 2)
+
+        let first = nodes[0]
+        XCTAssertEqual(first["type"] as? String, "trojan")
+        XCTAssertEqual(first["network"] as? String, "tcp")
+        XCTAssertEqual(first["detour"] as? String, "Relay-1")
+        XCTAssertEqual(first["tcp_fast_open"] as? Bool, true)
+        XCTAssertEqual(first["tcp_multi_path"] as? Bool, true)
+
+        let tls = try XCTUnwrap(first["tls"] as? [String: Any])
+        XCTAssertEqual(tls["enabled"] as? Bool, true)
+        XCTAssertEqual(tls["server_name"] as? String, "sni.example.com")
+        XCTAssertEqual(tls["insecure"] as? Bool, true)
+        XCTAssertEqual(tls["alpn"] as? [String], ["h2", "http/1.1"])
+        let utls = try XCTUnwrap(tls["utls"] as? [String: Any])
+        XCTAssertEqual(utls["enabled"] as? Bool, true)
+        XCTAssertEqual(utls["fingerprint"] as? String, "firefox")
+
+        // SHA256 certificate pinning `fingerprint` must NOT pollute `utls.fingerprint`;
+        // should fall back to `global-client-fingerprint`.
+        let secondTLS = try XCTUnwrap(nodes[1]["tls"] as? [String: Any])
+        let secondUTLS = try XCTUnwrap(secondTLS["utls"] as? [String: Any])
+        XCTAssertEqual(secondUTLS["fingerprint"] as? String, "firefox")
+    }
+
+    func testClashRealityImplicitTLSAndAutoUtlsAndVisionSmuxGuard() throws {
+        let yaml = """
+        proxies:
+          - name: VLESS-Reality
+            type: vless
+            server: r.example.com
+            port: 443
+            uuid: 11111111-1111-1111-1111-111111111111
+            flow: xtls-rprx-vision
+            servername: www.microsoft.com
+            reality-opts:
+              public-key: pubkey123
+              short-id: abcd
+            smux:
+              enabled: true
+              protocol: h2mux
+        """
+        let nodes = try SubscriptionFormatParser.parseClashProxies(yaml)
+        XCTAssertEqual(nodes.count, 1)
+        let node = nodes[0]
+        let tls = try XCTUnwrap(node["tls"] as? [String: Any])
+        XCTAssertEqual(tls["enabled"] as? Bool, true)
+        XCTAssertEqual(tls["server_name"] as? String, "www.microsoft.com")
+        let reality = try XCTUnwrap(tls["reality"] as? [String: Any])
+        XCTAssertEqual(reality["enabled"] as? Bool, true)
+        XCTAssertEqual(reality["public_key"] as? String, "pubkey123")
+        XCTAssertEqual(reality["short_id"] as? String, "abcd")
+        let utls = try XCTUnwrap(tls["utls"] as? [String: Any])
+        XCTAssertEqual(utls["fingerprint"] as? String, "chrome")
+        // Vision + multiplex is invalid in sing-box and must be suppressed.
+        XCTAssertNil(node["multiplex"])
+    }
+
+    func testClashTransportsAndProtocolSpecificParams() throws {
+        let yaml = """
+        proxies:
+          - name: SS-Obfs
+            type: ss
+            server: ss.example.com
+            port: 8388
+            cipher: aes-128-gcm
+            password: pw
+            plugin: obfs
+            plugin-opts:
+              mode: http
+              host: bing.com
+            udp-over-tcp: true
+          - name: VMess-WS-Upgrade
+            type: vmess
+            server: vm.example.com
+            port: 443
+            uuid: 22222222-2222-2222-2222-222222222222
+            alterId: 0
+            cipher: auto
+            tls: true
+            global-padding: true
+            authenticated-length: true
+            packet-encoding: xudp
+            network: ws
+            ws-opts:
+              path: /up
+              v2ray-http-upgrade: true
+              headers:
+                Host: up.example.com
+                User-Agent: CustomUA
+          - name: VMess-WS-Headers
+            type: vmess
+            server: ws.example.com
+            port: 443
+            uuid: 22222222-2222-2222-2222-222222222222
+            network: ws
+            ws-opts:
+              path: /ws
+              headers:
+                Host: ws.example.com
+                X-Custom: abc
+          - name: VMess-HTTP-ArrayPath
+            type: vmess
+            server: h2.example.com
+            port: 443
+            uuid: 22222222-2222-2222-2222-222222222222
+            network: http
+            http-opts:
+              method: GET
+              path:
+                - /stream
+              headers:
+                X-Test: val
+          - name: Hy2-Hopping
+            type: hysteria2
+            server: hy2.example.com
+            port: 443
+            ports: 20000-30000,40000
+            hop-interval: 30
+            password: pw
+            obfs: salamander
+            obfs-password: obfspw
+            up: 1 Gbps
+            down: 500 Mbps
+          - name: TUIC-Full
+            type: tuic
+            server: tuic.example.com
+            port: 443
+            uuid: 33333333-3333-3333-3333-333333333333
+            password: pw
+            congestion-controller: bbr
+            udp-relay-mode: quic
+            udp-over-stream: true
+            heartbeat-interval: 10000
+            disable-sni: true
+          - name: AnyTLS-Idle
+            type: anytls
+            server: any.example.com
+            port: 443
+            password: pw
+            idle-session-check-interval: 30
+            idle-session-timeout: 60
+            min-idle-session: 2
+          - name: VLESS-XHTTP-Skipped
+            type: vless
+            server: x.example.com
+            port: 443
+            uuid: 44444444-4444-4444-4444-444444444444
+            network: xhttp
+        """
+        let result = try SubscriptionFormatParser.parseClashProxiesWithSummary(yaml)
+        XCTAssertEqual(result.proxies.count, 7)
+        XCTAssertEqual(result.skippedTypes["xhttp"], 1)
+
+        let ss = result.proxies[0]
+        XCTAssertEqual(ss["plugin"] as? String, "obfs-local")
+        XCTAssertEqual(ss["plugin_opts"] as? String, "obfs=http;obfs-host=bing.com")
+        XCTAssertEqual(ss["udp_over_tcp"] as? Bool, true)
+
+        let vmUpgrade = result.proxies[1]
+        XCTAssertEqual(vmUpgrade["global_padding"] as? Bool, true)
+        XCTAssertEqual(vmUpgrade["authenticated_length"] as? Bool, true)
+        XCTAssertEqual(vmUpgrade["packet_encoding"] as? String, "xudp")
+        let upTr = try XCTUnwrap(vmUpgrade["transport"] as? [String: Any])
+        XCTAssertEqual(upTr["type"] as? String, "httpupgrade")
+        XCTAssertEqual(upTr["path"] as? String, "/up")
+        XCTAssertEqual(upTr["host"] as? String, "up.example.com")
+        XCTAssertEqual((upTr["headers"] as? [String: String])?["User-Agent"], "CustomUA")
+
+        let wsTr = try XCTUnwrap(result.proxies[2]["transport"] as? [String: Any])
+        XCTAssertEqual(wsTr["type"] as? String, "ws")
+        let wsHeaders = try XCTUnwrap(wsTr["headers"] as? [String: String])
+        XCTAssertEqual(wsHeaders["Host"], "ws.example.com")
+        XCTAssertEqual(wsHeaders["X-Custom"], "abc")
+
+        let httpTr = try XCTUnwrap(result.proxies[3]["transport"] as? [String: Any])
+        XCTAssertEqual(httpTr["type"] as? String, "http")
+        XCTAssertEqual(httpTr["path"] as? String, "/stream")
+        XCTAssertEqual(httpTr["method"] as? String, "GET")
+
+        let hy2 = result.proxies[4]
+        XCTAssertEqual(hy2["server_ports"] as? [String], ["20000:30000", "40000:40000"])
+        XCTAssertEqual(hy2["hop_interval"] as? String, "30s")
+        XCTAssertEqual(hy2["up_mbps"] as? Int, 1000)
+        XCTAssertEqual(hy2["down_mbps"] as? Int, 500)
+
+        let tuic = result.proxies[5]
+        XCTAssertEqual(tuic["udp_over_stream"] as? Bool, true)
+        XCTAssertEqual(tuic["heartbeat"] as? String, "10s")
+        XCTAssertEqual((tuic["tls"] as? [String: Any])?["disable_sni"] as? Bool, true)
+        XCTAssertEqual((tuic["tls"] as? [String: Any])?["alpn"] as? [String], ["h3"])
+
+        let anytls = result.proxies[6]
+        XCTAssertEqual(anytls["idle_session_check_interval"] as? String, "30s")
+        XCTAssertEqual(anytls["idle_session_timeout"] as? String, "60s")
+        XCTAssertEqual(anytls["min_idle_session"] as? Int, 2)
+    }
+
+    func testBase64ClashYAMLDetectionAndParsing() throws {
+        let encoded = Data(sampleYAML.utf8).base64EncodedString()
+        XCTAssertEqual(SubscriptionFormatParser.detectFormat(encoded), .clashYAML)
+        let nodes = try SubscriptionFormatParser.parseClashProxies(encoded)
+        XCTAssertEqual(nodes.count, 1)
+        XCTAssertEqual(nodes[0]["type"] as? String, "anytls")
+    }
+
+    func testSingBoxJSONDetourUpdatedWhenTargetTagCollidesWithReservedName() throws {
+        let json = """
+        {
+          "outbounds": [
+            {"type": "trojan", "tag": "direct", "server": "relay.example.com", "server_port": 443, "password": "a", "tls": {"enabled": true}},
+            {"type": "trojan", "tag": "exit", "server": "exit.example.com", "server_port": 443, "password": "b", "detour": "direct", "tls": {"enabled": true}}
+          ]
+        }
+        """
+        let nodes = try SubscriptionImporter.extractNodes(from: json)
+        XCTAssertEqual(nodes.count, 2)
+        XCTAssertEqual(nodes[0]["tag"] as? String, "direct 2")
+        XCTAssertEqual(nodes[1]["detour"] as? String, "direct 2")
+    }
 }
