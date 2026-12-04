@@ -288,67 +288,49 @@ final class ConfigTransformationTests: XCTestCase {
         XCTAssertTrue(NSDictionary(dictionary: actual).isEqual(to: resolver))
     }
 
-    func testPreserveSelectorDefaultsKeepsExistingPickWhenNodeStillExists() throws {
-        let existingConfig = """
-        {
-          "outbounds": [
-            {
-              "type": "selector",
-              "tag": "节点选择",
-              "outbounds": ["自动选择", "香港 01", "日本 01"],
-              "default": "香港 01"
+    func testRefreshPreservesAndRecreatesSelectorDefaultsAndFallsBackWhenRemoved() throws {
+        func configText(nodes: [String], manual: String, global: String? = nil) throws -> String {
+            var outbounds: [[String: Any]] = nodes.map { ["type": "trojan", "tag": $0] }
+            outbounds += [
+                ["type": "urltest", "tag": TungBoxConfig.tagAuto, "outbounds": nodes],
+                ["type": "selector", "tag": TungBoxConfig.tagManual,
+                 "outbounds": [TungBoxConfig.tagAuto] + nodes, "default": manual]
+            ]
+            if let global {
+                outbounds.append(["type": "selector", "tag": TungBoxConfig.tagGlobal,
+                                  "outbounds": [TungBoxConfig.tagAuto] + nodes, "default": global])
             }
-          ]
+            return try ConfigCodec.render(["outbounds": outbounds])
         }
-        """
-        let newConfig = """
-        {
-          "outbounds": [
-            {
-              "type": "selector",
-              "tag": "节点选择",
-              "outbounds": ["自动选择", "香港 01", "新加坡 01"],
-              "default": "自动选择"
-            }
-          ]
-        }
-        """
-        let merged = ProxyModeConfig.preserveSelectorDefaults(from: existingConfig, into: newConfig)
-        let parsed = try XCTUnwrap(ConfigCodec.parseObject(from: merged))
-        let outbounds = try XCTUnwrap(parsed["outbounds"] as? [[String: Any]])
-        let selector = try XCTUnwrap(outbounds.first { $0["tag"] as? String == "节点选择" })
-        XCTAssertEqual(selector["default"] as? String, "香港 01")
-    }
 
-    func testPreserveSelectorDefaultsFallsBackWhenNodeNoLongerExists() throws {
-        let existingConfig = """
-        {
-          "outbounds": [
-            {
-              "type": "selector",
-              "tag": "节点选择",
-              "outbounds": ["自动选择", "下线节点"],
-              "default": "下线节点"
-            }
-          ]
+        func selection(_ tag: String, in text: String) throws -> [String: Any] {
+            let config = try parseJSONObject(text)
+            let outbounds = try XCTUnwrap(config["outbounds"] as? [[String: Any]])
+            return try XCTUnwrap(outbounds.first { $0["tag"] as? String == tag })
         }
-        """
-        let newConfig = """
-        {
-          "outbounds": [
-            {
-              "type": "selector",
-              "tag": "节点选择",
-              "outbounds": ["自动选择", "香港 01"],
-              "default": "自动选择"
-            }
-          ]
-        }
-        """
-        let merged = ProxyModeConfig.preserveSelectorDefaults(from: existingConfig, into: newConfig)
-        let parsed = try XCTUnwrap(ConfigCodec.parseObject(from: merged))
-        let outbounds = try XCTUnwrap(parsed["outbounds"] as? [[String: Any]])
-        let selector = try XCTUnwrap(outbounds.first { $0["tag"] as? String == "节点选择" })
-        XCTAssertEqual(selector["default"] as? String, "自动选择")
+
+        // Keeps existing 节点选择 manual pick when node still exists.
+        let existingManual = try configText(nodes: ["香港 01", "日本 01"], manual: "香港 01")
+        let incomingManual = try configText(nodes: ["香港 01", "新加坡 01"], manual: TungBoxConfig.tagAuto)
+        let keptManual = ProxyModeConfig.preserveSelectorDefaults(from: existingManual, into: incomingManual)
+        XCTAssertEqual(try selection(TungBoxConfig.tagManual, in: keptManual)["default"] as? String, "香港 01")
+
+        // Falls back to 自动选择 when picked node is removed.
+        let removedManual = try configText(nodes: ["下线节点"], manual: "下线节点")
+        let fallbackManual = ProxyModeConfig.preserveSelectorDefaults(from: removedManual, into: incomingManual)
+        XCTAssertEqual(try selection(TungBoxConfig.tagManual, in: fallbackManual)["default"] as? String, TungBoxConfig.tagAuto)
+
+        // Recreates missing 全局 selector with preserved pick when nodes remain available.
+        let existingGlobal = try configText(nodes: ["NodeA", "NodeB"], manual: TungBoxConfig.tagAuto, global: "NodeB")
+        let incomingNoGlobal = try configText(nodes: ["NodeA", "NodeB"], manual: TungBoxConfig.tagAuto)
+        let recreated = ProxyModeConfig.preserveSelectorDefaults(from: existingGlobal, into: incomingNoGlobal)
+        XCTAssertEqual(try selection(TungBoxConfig.tagGlobal, in: recreated)["default"] as? String, "NodeB")
+
+        // Falls back for removed 全局 node and excludes removed node from candidate outbounds.
+        let incomingSubset = try configText(nodes: ["NodeA"], manual: TungBoxConfig.tagAuto)
+        let globalFallback = ProxyModeConfig.preserveSelectorDefaults(from: existingGlobal, into: incomingSubset)
+        let globalSelector = try selection(TungBoxConfig.tagGlobal, in: globalFallback)
+        XCTAssertEqual(globalSelector["default"] as? String, TungBoxConfig.tagAuto)
+        XCTAssertFalse((globalSelector["outbounds"] as? [String] ?? []).contains("NodeB"))
     }
 }
