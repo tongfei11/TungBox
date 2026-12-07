@@ -23,6 +23,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var customRules: [CustomRule] = []
     /// Valid rule sets for the current subscription (loaded from disk).
     var customRuleSets: [CustomRuleSet] = []
+    /// User-defined node groups for the current subscription (loaded from disk).
+    var customNodeGroups: [CustomNodeGroup] = []
+    var customNodeGroupDialogContext: CustomNodeGroupDialogContext?
     var pendingRuleProjection: (UUID, [[String: Any]])?
     var ruleSetApplyStatus = "已保存，待应用"
     var isApplyingRuleSets = false
@@ -58,6 +61,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var ruleSetDownloads = Set<String>()
     var nodeTileActions: [Int: (group: String, node: String)] = [:]
     var groupTestActions: [Int: String] = [:]
+    var customGroupButtonActions: [Int: () -> Void] = [:]
     var nextNodeTileTag = 1
     var selectedIndex: Int? {
         didSet {

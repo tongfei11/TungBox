@@ -1,0 +1,344 @@
+import Foundation
+import XCTest
+@testable import TungBox
+
+final class CustomNodeGroupTests: XCTestCase {
+    private let subscriptionID = UUID(uuidString: "30000000-0000-0000-0000-000000000001")!
+
+    private func baseConfig(nodes: [String] = [
+        "🇭🇰 香港 01",
+        "🇭🇰 香港 02 倍率",
+        "🇯🇵 日本 东京 01",
+        "🇯🇵 JP Osaka 02",
+        "🇺🇸 美国 洛杉矶 01",
+        "🇺🇸 US Silicon Valley 02"
+    ]) -> [String: Any] {
+        var outbounds: [[String: Any]] = [
+            [
+                "type": "urltest",
+                "tag": TungBoxConfig.tagAuto,
+                "outbounds": nodes,
+                "url": TungBoxConfig.urlTestURL,
+                "interval": "3m",
+                "tolerance": 50
+            ],
+            [
+                "type": "selector",
+                "tag": TungBoxConfig.tagManual,
+                "outbounds": [TungBoxConfig.tagAuto] + nodes,
+                "default": TungBoxConfig.tagAuto
+            ]
+        ]
+        for tag in nodes {
+            outbounds.append(["type": "trojan", "tag": tag, "server": "node.invalid", "server_port": 443])
+        }
+        outbounds.append(["type": "direct", "tag": TungBoxConfig.tagDirect])
+        outbounds.append(["type": "block", "tag": TungBoxConfig.tagBlock])
+
+        return [
+            "outbounds": outbounds,
+            "experimental": ["clash_api": ["default_mode": "Rule"]],
+            "route": [
+                "final": TungBoxConfig.tagManual,
+                "rules": [["domain": "base.invalid", "outbound": "direct"]]
+            ],
+            "dns": ["servers": [["type": "udp", "tag": "dns", "server": "192.0.2.1"]]]
+        ]
+    }
+
+    private func outbound(named tag: String, in config: [String: Any]) -> [String: Any]? {
+        (config["outbounds"] as? [[String: Any]])?.first { ($0["tag"] as? String) == tag }
+    }
+
+    // MARK: - Keyword Parsing & Matching
+
+    func testParseKeywordsSplitsAndDeduplicates() {
+        let parsed = NodeGroupProjector.parseKeywords(" 美国, US，united states; us\nAmerica ")
+        XCTAssertEqual(parsed, ["美国", "US", "united states", "America"])
+    }
+
+    func testKeywordMatchingIsCaseInsensitiveAndRespectsExcludes() {
+        let nodeTags = [
+            "🇭🇰 香港 01",
+            "🇭🇰 香港 02 倍率",
+            "🇯🇵 日本 东京 01",
+            "🇯🇵 jp osaka 02",
+            "🇺🇸 美国 01"
+        ]
+        let jpGroup = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇯🇵 日本",
+            matchMode: .keyword,
+            keywords: ["日本", "JP"]
+        )
+        XCTAssertEqual(
+            NodeGroupProjector.matchingNodeTags(for: jpGroup, in: nodeTags),
+            ["🇯🇵 日本 东京 01", "🇯🇵 jp osaka 02"]
+        )
+
+        let hkNoMultiplier = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇭🇰 香港",
+            matchMode: .keyword,
+            keywords: ["香港", "HK"],
+            excludeKeywords: ["倍率"]
+        )
+        XCTAssertEqual(
+            NodeGroupProjector.matchingNodeTags(for: hkNoMultiplier, in: nodeTags),
+            ["🇭🇰 香港 01"]
+        )
+    }
+
+    func testManualMatchingFiltersMissingAndDeduplicates() {
+        let group = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "AI 专用",
+            type: .selector,
+            matchMode: .manual,
+            manualNodes: ["🇺🇸 美国 洛杉矶 01", "已下线节点", "🇺🇸 美国 洛杉矶 01", "🇯🇵 日本 东京 01"]
+        )
+        let available = ["🇭🇰 香港 01", "🇯🇵 日本 东京 01", "🇺🇸 美国 洛杉矶 01"]
+        XCTAssertEqual(
+            NodeGroupProjector.matchingNodeTags(for: group, in: available),
+            ["🇺🇸 美国 洛杉矶 01", "🇯🇵 日本 东京 01"]
+        )
+    }
+
+    // MARK: - Validation
+
+    func testValidationRejectsInvalidGroups() {
+        let existing = [
+            CustomNodeGroup(subscriptionID: subscriptionID, name: "🇺🇸 美国", keywords: ["美国"])
+        ]
+        let nodeTags = ["🇺🇸 美国 01"]
+
+        XCTAssertThrowsError(try NodeGroupProjector.validate(
+            CustomNodeGroup(subscriptionID: subscriptionID, name: "   ", keywords: ["美国"]),
+            existing: existing, nodeTags: nodeTags
+        ))
+        XCTAssertThrowsError(try NodeGroupProjector.validate(
+            CustomNodeGroup(subscriptionID: subscriptionID, name: TungBoxConfig.tagAuto, keywords: ["美国"]),
+            existing: existing, nodeTags: nodeTags
+        ))
+        XCTAssertThrowsError(try NodeGroupProjector.validate(
+            CustomNodeGroup(subscriptionID: subscriptionID, name: "🇺🇸 美国", keywords: ["US"]),
+            existing: existing, nodeTags: nodeTags
+        ))
+        XCTAssertThrowsError(try NodeGroupProjector.validate(
+            CustomNodeGroup(subscriptionID: subscriptionID, name: "🇺🇸 美国 01", keywords: ["US"]),
+            existing: existing, nodeTags: nodeTags
+        ))
+        XCTAssertThrowsError(try NodeGroupProjector.validate(
+            CustomNodeGroup(subscriptionID: subscriptionID, name: "🇯🇵 日本", matchMode: .keyword, keywords: []),
+            existing: existing, nodeTags: nodeTags
+        ))
+        XCTAssertThrowsError(try NodeGroupProjector.validate(
+            CustomNodeGroup(subscriptionID: subscriptionID, name: "手动组", matchMode: .manual, manualNodes: []),
+            existing: existing, nodeTags: nodeTags
+        ))
+        XCTAssertNoThrow(try NodeGroupProjector.validate(
+            CustomNodeGroup(subscriptionID: subscriptionID, name: "🇯🇵 日本", matchMode: .keyword, keywords: ["日本"]),
+            existing: existing, nodeTags: nodeTags
+        ))
+    }
+
+    // MARK: - Projection & Parent Selectors
+
+    func testProjectionEmitsUrlTestAndSelectorAndUpdatesParentSelectors() {
+        let us = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇺🇸 美国",
+            type: .urltest,
+            matchMode: .keyword,
+            keywords: ["美国", "US"],
+            createdAt: Date(timeIntervalSince1970: 1)
+        )
+        let jp = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇯🇵 日本",
+            type: .selector,
+            matchMode: .keyword,
+            keywords: ["日本", "JP"],
+            createdAt: Date(timeIntervalSince1970: 2)
+        )
+        let uk = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇬🇧 英国",
+            type: .urltest,
+            matchMode: .keyword,
+            keywords: ["英国", "UK"],
+            createdAt: Date(timeIntervalSince1970: 3)
+        )
+
+        let result = NodeGroupProjector.project(
+            config: baseConfig(),
+            customGroups: [uk, jp, us],
+            urlTestInterval: "5m",
+            urlTestTolerance: 80
+        )
+
+        XCTAssertEqual(result.activeGroupTags, ["🇺🇸 美国", "🇯🇵 日本"])
+        XCTAssertEqual(result.unmatchedGroupNames, ["🇬🇧 英国"])
+
+        // 节点选择 remains the first selector (preferredProxyTag invariant).
+        let outbounds = result.config["outbounds"] as? [[String: Any]] ?? []
+        XCTAssertEqual(ProxyModeConfig.preferredProxyTag(from: outbounds, fallback: "direct"), TungBoxConfig.tagManual)
+
+        // Check urltest custom group.
+        let usOutbound = outbound(named: "🇺🇸 美国", in: result.config)
+        XCTAssertEqual(usOutbound?["type"] as? String, "urltest")
+        XCTAssertEqual(usOutbound?["outbounds"] as? [String], ["🇺🇸 美国 洛杉矶 01", "🇺🇸 US Silicon Valley 02"])
+        XCTAssertEqual(usOutbound?["interval"] as? String, "5m")
+        XCTAssertEqual(usOutbound?["tolerance"] as? Int, 80)
+
+        // Check selector custom group.
+        let jpOutbound = outbound(named: "🇯🇵 日本", in: result.config)
+        XCTAssertEqual(jpOutbound?["type"] as? String, "selector")
+        XCTAssertEqual(jpOutbound?["outbounds"] as? [String], ["🇯🇵 日本 东京 01", "🇯🇵 JP Osaka 02"])
+        XCTAssertEqual(jpOutbound?["default"] as? String, "🇯🇵 日本 东京 01")
+
+        // Unmatched group must not be emitted into outbounds.
+        XCTAssertNil(outbound(named: "🇬🇧 英国", in: result.config))
+
+        // 节点选择 includes active custom groups right after 自动选择.
+        let manualMembers = outbound(named: TungBoxConfig.tagManual, in: result.config)?["outbounds"] as? [String] ?? []
+        XCTAssertEqual(Array(manualMembers.prefix(3)), [TungBoxConfig.tagAuto, "🇺🇸 美国", "🇯🇵 日本"])
+
+        // ensureModeSupport keeps custom groups inside 全局 as well.
+        let withGlobal = ProxyModeConfig.ensureModeSupport(in: result.config, mode: "Global", fallbackProxyTag: "direct")
+        let globalMembers = outbound(named: TungBoxConfig.tagGlobal, in: withGlobal)?["outbounds"] as? [String] ?? []
+        XCTAssertEqual(Array(globalMembers.prefix(3)), [TungBoxConfig.tagAuto, "🇺🇸 美国", "🇯🇵 日本"])
+    }
+
+    func testProjectionCleansUpDeletedOrDisabledGroupsAndPreservesSelectorDefault() throws {
+        let jp = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇯🇵 日本",
+            type: .selector,
+            matchMode: .keyword,
+            keywords: ["日本", "JP"]
+        )
+        let first = NodeGroupProjector.project(config: baseConfig(), customGroups: [jp])
+        var editedConfig = first.config
+        var outbounds = editedConfig["outbounds"] as? [[String: Any]] ?? []
+        if let idx = outbounds.firstIndex(where: { ($0["tag"] as? String) == "🇯🇵 日本" }) {
+            outbounds[idx]["default"] = "🇯🇵 JP Osaka 02"
+        }
+        if let idx = outbounds.firstIndex(where: { ($0["tag"] as? String) == TungBoxConfig.tagManual }) {
+            outbounds[idx]["default"] = "🇯🇵 日本"
+        }
+        editedConfig["outbounds"] = outbounds
+
+        // Re-projecting preserves both 节点选择 -> 🇯🇵 日本 and 🇯🇵 日本 -> 🇯🇵 JP Osaka 02.
+        let kept = NodeGroupProjector.project(config: editedConfig, customGroups: [jp], managedTags: ["🇯🇵 日本"])
+        XCTAssertEqual(outbound(named: "🇯🇵 日本", in: kept.config)?["default"] as? String, "🇯🇵 JP Osaka 02")
+        XCTAssertEqual(outbound(named: TungBoxConfig.tagManual, in: kept.config)?["default"] as? String, "🇯🇵 日本")
+
+        // Deleting removes it from outbounds and resets 节点选择.default safely to 自动选择.
+        let removed = NodeGroupProjector.project(config: kept.config, customGroups: [], managedTags: ["🇯🇵 日本"])
+        XCTAssertNil(outbound(named: "🇯🇵 日本", in: removed.config))
+        let manualMembers = outbound(named: TungBoxConfig.tagManual, in: removed.config)?["outbounds"] as? [String] ?? []
+        XCTAssertFalse(manualMembers.contains("🇯🇵 日本"))
+        XCTAssertEqual(outbound(named: TungBoxConfig.tagManual, in: removed.config)?["default"] as? String, TungBoxConfig.tagAuto)
+    }
+
+    func testSubscriptionRefreshRematchesKeywordGroupAndPreservesDefaults() throws {
+        let us = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇺🇸 美国",
+            type: .urltest,
+            matchMode: .keyword,
+            keywords: ["美国", "US"]
+        )
+        let oldProjected = NodeGroupProjector.project(config: baseConfig(), customGroups: [us])
+        var oldConfig = oldProjected.config
+        var oldOutbounds = oldConfig["outbounds"] as? [[String: Any]] ?? []
+        if let idx = oldOutbounds.firstIndex(where: { ($0["tag"] as? String) == TungBoxConfig.tagManual }) {
+            oldOutbounds[idx]["default"] = "🇺🇸 美国"
+        }
+        oldConfig["outbounds"] = oldOutbounds
+        let oldText = try ConfigCodec.render(oldConfig)
+
+        // Subscription refreshes with a new set of US nodes.
+        let refreshedBase = baseConfig(nodes: ["🇭🇰 香港 01", "🇺🇸 US New York 03", "🇺🇸 美国 圣何塞 04"])
+        let refreshedProjected = NodeGroupProjector.project(config: refreshedBase, customGroups: [us])
+        let refreshedText = try ConfigCodec.render(refreshedProjected.config)
+        let preservedText = ProxyModeConfig.preserveSelectorDefaults(from: oldText, into: refreshedText)
+        let preserved = try XCTUnwrap(ConfigCodec.parseObject(from: preservedText))
+
+        XCTAssertEqual(
+            outbound(named: "🇺🇸 美国", in: preserved)?["outbounds"] as? [String],
+            ["🇺🇸 US New York 03", "🇺🇸 美国 圣何塞 04"]
+        )
+        XCTAssertEqual(
+            outbound(named: TungBoxConfig.tagManual, in: preserved)?["default"] as? String,
+            "🇺🇸 美国"
+        )
+    }
+
+    func testRuleSetCanRouteToCustomNodeGroup() throws {
+        let us = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇺🇸 美国",
+            type: .urltest,
+            matchMode: .keyword,
+            keywords: ["美国", "US"]
+        )
+        let groupProjected = NodeGroupProjector.project(config: baseConfig(), customGroups: [us])
+        let aiSet = CustomRuleSet(
+            id: UUID(),
+            subscriptionID: subscriptionID,
+            name: "AI",
+            outbound: "🇺🇸 美国",
+            rules: [RuleSetEntry(type: "DOMAIN-SUFFIX", value: "openai.com")],
+            enabled: true,
+            createdAt: Date(timeIntervalSince1970: 1)
+        )
+
+        XCTAssertNil(RuleRouting.referenceError(for: aiSet, config: groupProjected.config))
+        let ruleProjection = try RuleConfigProjector.project(
+            config: groupProjected.config,
+            subscriptionID: subscriptionID,
+            base: [["domain": "base.invalid", "outbound": "direct"]],
+            customRules: [],
+            ruleSets: [aiSet],
+            fallbackProxyTag: "🇭🇰 香港 01"
+        )
+        let aiRule = ruleProjection.routeRules.first { ($0["domain_suffix"] as? String) == "openai.com" }
+        XCTAssertEqual(aiRule?["outbound"] as? String, "🇺🇸 美国")
+    }
+
+    // MARK: - Store Persistence
+
+    func testStorePersistsCustomNodeGroupsPerSubscription() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("tungbox-nodegroups-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = Store(baseURL: tmp)
+
+        let g1 = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇺🇸 美国",
+            type: .urltest,
+            matchMode: .keyword,
+            keywords: ["美国", "US"],
+            excludeKeywords: ["倍率"],
+            createdAt: Date(timeIntervalSince1970: 10)
+        )
+        let g2 = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇯🇵 日本",
+            type: .selector,
+            matchMode: .manual,
+            manualNodes: ["🇯🇵 日本 东京 01"],
+            createdAt: Date(timeIntervalSince1970: 20)
+        )
+
+        try store.saveCustomNodeGroups([g2, g1], for: subscriptionID)
+        let loaded = store.loadCustomNodeGroups(for: subscriptionID)
+        XCTAssertEqual(loaded, [g1, g2])
+
+        try store.saveCustomNodeGroups([], for: subscriptionID)
+        XCTAssertEqual(store.loadCustomNodeGroups(for: subscriptionID), [])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.customNodeGroupsURL(for: subscriptionID).path))
+    }
+}

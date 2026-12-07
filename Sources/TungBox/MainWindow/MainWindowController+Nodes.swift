@@ -35,6 +35,14 @@ extension MainWindowController {
         nodesModeControl.translatesAutoresizingMaskIntoConstraints = false
         ConsoleControlLayout.configurePageTabs(nodesModeControl)
 
+        let addGroupButton = MD3Button()
+        addGroupButton.title = "+ 新建节点组"
+        addGroupButton.style = .outlined
+        addGroupButton.target = self
+        addGroupButton.action = #selector(showAddCustomNodeGroupDialog)
+        addGroupButton.translatesAutoresizingMaskIntoConstraints = false
+        addGroupButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+
         let testButton = MD3Button()
         testButton.title = "⚡ 延迟测试"
         testButton.style = .filled
@@ -42,15 +50,15 @@ extension MainWindowController {
         testButton.action = #selector(testAllNodesClicked)
         testButton.translatesAutoresizingMaskIntoConstraints = false
         testButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
-        ConsoleControlLayout.equalizeActionWidths([testButton])
+        ConsoleControlLayout.equalizeActionWidths([addGroupButton, testButton])
 
         let spacer = NSView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
-        let topBar = NSStackView(views: [nodesModeControl, spacer, testButton])
+        let topBar = NSStackView(views: [nodesModeControl, spacer, addGroupButton, testButton])
         topBar.orientation = .horizontal
-        topBar.spacing = 16
+        topBar.spacing = 10
         topBar.alignment = .centerY
         topBar.distribution = .fill
         topBar.translatesAutoresizingMaskIntoConstraints = false
@@ -112,6 +120,7 @@ extension MainWindowController {
         }
         nodeGroupsViewNeedsRefresh = false
         nodeTileActions.removeAll()
+        customGroupButtonActions.removeAll()
         nextNodeTileTag = 1
         nodeGroupsStack.arrangedSubviews.forEach { view in
             nodeGroupsStack.removeArrangedSubview(view)
@@ -140,15 +149,14 @@ extension MainWindowController {
             showGroupsHint("当前模式不使用代理节点（直连 / 绕过代理）。")
             return
         }
-        let isAutoGroup: (NodeGroupInfo) -> Bool = {
-            ["urltest", "url-test", "fallback"].contains($0.type.lowercased())
-        }
         let visibleGroups = nodeGroups.filter { group in
-            if isAutoGroup(group) { return true }
-            if modeValue == "global" { return group.tag == TungBoxConfig.tagGlobal }
+            if modeValue == "global" { return group.tag != TungBoxConfig.tagManual }
             return group.tag != TungBoxConfig.tagGlobal
         }
-        guard !visibleGroups.isEmpty else {
+        let activeGroupTags = Set(visibleGroups.map(\.tag))
+        let inactiveCustomGroups = customNodeGroups.filter { !activeGroupTags.contains($0.name) }
+
+        guard !visibleGroups.isEmpty || !inactiveCustomGroups.isEmpty else {
             showGroupsHint(modeValue == "global"
                 ? "全局分组将在启动服务后生成。"
                 : "当前模式暂无可显示的分组。")
@@ -156,35 +164,39 @@ extension MainWindowController {
         }
 
         let nodeByTag = Dictionary(uniqueKeysWithValues: nodes.map { ($0.tag, $0) })
-        let sortedGroups = visibleGroups.sorted { g1, g2 in
-            let t1 = g1.type.lowercased()
-            let t2 = g2.type.lowercased()
-            if t1 == "selector" && t2 != "selector" { return true }
-            if t1 != "selector" && t2 == "selector" { return false }
-            return g1.tag < g2.tag
+        let customOrder = Dictionary(uniqueKeysWithValues: customNodeGroups.enumerated().map { ($0.element.name, $0.offset) })
+        func groupSortRank(_ group: NodeGroupInfo) -> (Int, Int, String) {
+            if group.tag == TungBoxConfig.tagManual || group.tag == TungBoxConfig.tagGlobal { return (0, 0, group.tag) }
+            if group.tag == TungBoxConfig.tagAuto { return (1, 0, group.tag) }
+            if let order = customOrder[group.tag] { return (2, order, group.tag) }
+            return (3, 0, group.tag)
         }
+        let sortedGroups = visibleGroups.sorted { groupSortRank($0) < groupSortRank($1) }
 
-        for i in stride(from: 0, to: sortedGroups.count, by: 2) {
-            let first = nodeGroupCard(group: sortedGroups[i], nodeByTag: nodeByTag)
+        var cards: [NSView] = sortedGroups.map { nodeGroupCard(group: $0, nodeByTag: nodeByTag) }
+        cards.append(contentsOf: inactiveCustomGroups.map { inactiveCustomGroupCard(group: $0) })
+
+        for i in stride(from: 0, to: cards.count, by: 2) {
+            let first = cards[i]
             let second: NSView
-            if i + 1 < sortedGroups.count {
-                second = nodeGroupCard(group: sortedGroups[i + 1], nodeByTag: nodeByTag)
+            if i + 1 < cards.count {
+                second = cards[i + 1]
             } else {
                 second = NSView()
                 second.translatesAutoresizingMaskIntoConstraints = false
             }
-            
+
             let rowStack = NSStackView(views: [first, second])
             rowStack.orientation = .horizontal
             rowStack.spacing = 16
             rowStack.distribution = .fillEqually
             rowStack.alignment = .top
             rowStack.translatesAutoresizingMaskIntoConstraints = false
-            
-            if i + 1 < sortedGroups.count {
+
+            if i + 1 < cards.count {
                 first.heightAnchor.constraint(equalTo: second.heightAnchor).isActive = true
             }
-            
+
             nodeGroupsStack.addArrangedSubview(rowStack)
             NSLayoutConstraint.activate([
                 rowStack.leadingAnchor.constraint(equalTo: nodeGroupsStack.leadingAnchor),
@@ -205,7 +217,9 @@ extension MainWindowController {
         titleLabel.textColor = MD3.onSurface
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let metaLabel = NSTextField(labelWithString: "· \(groupDisplayType(group.type)) · \(group.members.count)/\(group.members.count)")
+        let customMeta = customNodeGroup(named: group.tag)
+        let matchTag = customMeta.map { $0.matchMode == .keyword ? " · 关键词" : " · 手动" } ?? ""
+        let metaLabel = NSTextField(labelWithString: "· \(groupDisplayType(group.type))\(matchTag) · \(group.members.count)/\(group.members.count)")
         metaLabel.font = .systemFont(ofSize: 10, weight: .medium)
         metaLabel.textColor = MD3.onSurfaceVariant
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -219,6 +233,22 @@ extension MainWindowController {
                   let group = self.nodeGroups.first(where: { $0.tag == group.tag }) else { return }
             self.testGroupNodes(group)
         }
+
+        var headerRightViews: [NSView] = []
+        if let customMeta {
+            headerRightViews.append(makeCustomGroupCardButton(title: "编辑", style: .text) { [weak self] in
+                self?.editCustomNodeGroup(customMeta)
+            })
+            headerRightViews.append(makeCustomGroupCardButton(title: "删除", style: .text) { [weak self] in
+                self?.deleteCustomNodeGroup(customMeta)
+            })
+        }
+        headerRightViews.append(delayButton)
+        let headerActions = NSStackView(views: headerRightViews)
+        headerActions.orientation = .horizontal
+        headerActions.spacing = 4
+        headerActions.alignment = .centerY
+        headerActions.translatesAutoresizingMaskIntoConstraints = false
 
         let resolved = resolveActiveOutboundForGroup(groupTag: group.tag, proxiesObj: isProxyRuntimeRunning() ? lastProxiesObj : nil)
         // For auto groups (urltest/fallback) the picked node is already shown with a
@@ -272,7 +302,7 @@ extension MainWindowController {
 
         card.addSubview(titleLabel)
         card.addSubview(metaLabel)
-        card.addSubview(delayButton)
+        card.addSubview(headerActions)
         card.addSubview(currentLabel)
         card.addSubview(grid)
 
@@ -283,17 +313,109 @@ extension MainWindowController {
             metaLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
             metaLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
-            delayButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
-            delayButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            headerActions.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            headerActions.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
             currentLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             currentLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
-            currentLabel.trailingAnchor.constraint(lessThanOrEqualTo: delayButton.leadingAnchor, constant: -12),
+            currentLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerActions.leadingAnchor, constant: -12),
 
             grid.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             grid.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
             grid.topAnchor.constraint(equalTo: currentLabel.bottomAnchor, constant: 14),
             grid.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16)
+        ])
+
+        return card
+    }
+
+    private func makeCustomGroupCardButton(title: String, style: MD3Button.ButtonStyle, action: @escaping () -> Void) -> MD3Button {
+        let button = MD3Button()
+        button.title = title
+        button.style = style
+        button.customFontSize = 11
+        button.tag = nextNodeTileTag
+        nextNodeTileTag += 1
+        customGroupButtonActions[button.tag] = action
+        button.target = self
+        button.action = #selector(customGroupCardActionClicked(_:))
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        return button
+    }
+
+    @objc func customGroupCardActionClicked(_ sender: NSButton) {
+        customGroupButtonActions[sender.tag]?()
+    }
+
+    private func inactiveCustomGroupCard(group: CustomNodeGroup) -> NSView {
+        let card = MD3Panel()
+        card.type = .elevated
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLabel = NSTextField(labelWithString: group.name)
+        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
+        titleLabel.textColor = MD3.onSurfaceVariant
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let typeText = group.type == .urltest ? "URLTest" : "Selector"
+        let matchText = group.matchMode == .keyword ? "关键词" : "手动"
+        let statusText = group.enabled ? "0 个匹配节点" : "已停用"
+        let metaLabel = NSTextField(labelWithString: "· \(typeText) · \(matchText) · \(statusText)")
+        metaLabel.font = .systemFont(ofSize: 10, weight: .medium)
+        metaLabel.textColor = MD3.onSurfaceVariant
+        metaLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let toggleBtn = makeCustomGroupCardButton(title: group.enabled ? "停用" : "启用", style: .text) { [weak self] in
+            self?.toggleCustomNodeGroup(group)
+        }
+        let editBtn = makeCustomGroupCardButton(title: "编辑", style: .text) { [weak self] in
+            self?.editCustomNodeGroup(group)
+        }
+        let deleteBtn = makeCustomGroupCardButton(title: "删除", style: .text) { [weak self] in
+            self?.deleteCustomNodeGroup(group)
+        }
+        let actions = NSStackView(views: [toggleBtn, editBtn, deleteBtn])
+        actions.orientation = .horizontal
+        actions.spacing = 4
+        actions.alignment = .centerY
+        actions.translatesAutoresizingMaskIntoConstraints = false
+
+        let detailText: String
+        if !group.enabled {
+            detailText = "该自定义节点组已停用，点击「启用」即可恢复。"
+        } else if group.matchMode == .keyword {
+            let kws = group.keywords.joined(separator: "、")
+            detailText = "当前订阅没有匹配「\(kws)」的节点，暂未写入出站。订阅刷新匹配到节点后会自动生效。"
+        } else {
+            detailText = "当前订阅中没有已勾选的节点，请点击「编辑」重新选择。"
+        }
+        let detailLabel = NSTextField(labelWithString: detailText)
+        detailLabel.font = .systemFont(ofSize: 12)
+        detailLabel.textColor = MD3.onSurfaceVariant
+        detailLabel.lineBreakMode = .byWordWrapping
+        detailLabel.maximumNumberOfLines = 0
+        detailLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        card.addSubview(titleLabel)
+        card.addSubview(metaLabel)
+        card.addSubview(actions)
+        card.addSubview(detailLabel)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            titleLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 16),
+
+            metaLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+            metaLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+            actions.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            actions.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+
+            detailLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            detailLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            detailLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 10),
+            detailLabel.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16)
         ])
 
         return card
@@ -308,27 +430,22 @@ extension MainWindowController {
         tile.groupTag = group.tag
         tile.nodeTag = nodeTag
         tile.isSelected = isSelected
-        let isAutoMember = nodeGroups.contains { candidate in
-            candidate.tag == nodeTag && ["urltest", "url-test", "fallback"].contains(candidate.type.lowercased())
-        }
-        tile.isActionEnabled = !isAutoMember
+        let nestedGroup = nodeGroups.first { $0.tag == nodeTag }
+        let isNestedGroupMember = nestedGroup != nil
+        tile.isActionEnabled = !isNestedGroupMember
         let isSelector = group.type.lowercased() == "selector"
-        // Auto groups are selectable in a Selector, but their delay affordance
-        // remains display-only. Selecting the group must not start a test.
+        // Nested groups (auto or custom selector) are selectable in a parent Selector,
+        // but their delay affordance remains display-only. Selecting the group must not start a test.
         tile.isInteractive = isSelector
         
         var displayName = nodeTag
         var displayDelay = node?.delay ?? ""
         let displayType = node?.type.lowercased() ?? specialNodeType(nodeTag)
         
-        if let autoGroup = nodeGroups.first(where: { $0.tag == nodeTag }),
-           ["urltest", "url-test", "fallback"].contains(autoGroup.type.lowercased()) {
-            // This member is itself an auto group (e.g. 自动选择). Show its group
-            // name, not the currently-resolved node — the resolved node flickers as
-            // urltest re-picks. The home page still surfaces the concrete pick.
+        if let nestedGroup {
             displayName = nodeTag
-            let resolvedTag = resolveActiveOutboundForGroup(groupTag: autoGroup.tag, proxiesObj: isProxyRuntimeRunning() ? lastProxiesObj : nil).name
-            if let resolvedNodeInfo = nodes.first(where: { $0.tag == (resolvedTag.isEmpty ? autoGroup.current : resolvedTag) }) {
+            let resolvedTag = resolveActiveOutboundForGroup(groupTag: nestedGroup.tag, proxiesObj: isProxyRuntimeRunning() ? lastProxiesObj : nil).name
+            if let resolvedNodeInfo = nodes.first(where: { $0.tag == (resolvedTag.isEmpty ? nestedGroup.current : resolvedTag) }) {
                 displayDelay = resolvedNodeInfo.delay
             }
         }
@@ -344,10 +461,10 @@ extension MainWindowController {
             }
         }
 
-        // Individual leaf nodes remain manually testable. An auto-group tile is
-        // display-only; its result is refreshed when any of its members is tested
+        // Individual leaf nodes remain manually testable. Nested group tiles are
+        // display-only; their result is refreshed when any of their members is tested
         // or when the group header/page test is used.
-        if !isAutoMember {
+        if !isNestedGroupMember {
             tile.onTestClick = { [weak self] in
                 self?.testSingleNode(tag: nodeTag)
             }
@@ -374,6 +491,9 @@ extension MainWindowController {
     }
 
     func specialNodeType(_ tag: String) -> String {
+        if let group = nodeGroups.first(where: { $0.tag == tag }) {
+            return group.type.lowercased()
+        }
         switch tag {
         case TungBoxConfig.tagAuto: return "urltest"
         case TungBoxConfig.tagDirect: return "direct"
@@ -404,7 +524,21 @@ extension MainWindowController {
     }
 
     func testGroupNodes(_ group: NodeGroupInfo) {
-        runNodeDelayTest(tags: group.members.isEmpty ? nodes.map(\.tag) : group.members, title: group.tag)
+        let leafSet = Set(nodes.map(\.tag))
+        var resolved: [String] = []
+        var visited = Set<String>()
+        func collectLeaves(of members: [String]) {
+            for member in members {
+                if leafSet.contains(member) {
+                    resolved.append(member)
+                } else if visited.insert(member).inserted,
+                          let nested = nodeGroups.first(where: { $0.tag == member }) {
+                    collectLeaves(of: nested.members)
+                }
+            }
+        }
+        collectLeaves(of: group.members.isEmpty ? nodes.map(\.tag) : group.members)
+        runNodeDelayTest(tags: resolved.isEmpty ? nodes.map(\.tag) : resolved, title: group.tag)
     }
 
     /// Every entry point shares runtime reselection and freshness checks.
@@ -549,7 +683,7 @@ extension MainWindowController {
             return
         }
         var delays = Dictionary(nodes.map { ($0.tag, $0.delay) }, uniquingKeysWith: { first, _ in first })
-        for group in nodeGroups where ["urltest", "url-test", "fallback"].contains(group.type.lowercased()) {
+        for group in nodeGroups {
             let resolved = resolveActiveOutboundForGroup(groupTag: group.tag, proxiesObj: isProxyRuntimeRunning() ? lastProxiesObj : nil).name
             delays[group.tag] = delays[resolved.isEmpty ? group.current : resolved]
         }
@@ -705,7 +839,7 @@ extension MainWindowController {
         lastProxiesObj = state.proxiesObj
         refreshNodeGroupsView()
 
-        if groupTag == OutboundSelection.group(for: selectedMode().value) && isProxyServiceActiveOrRequested() {
+        if isProxyServiceActiveOrRequested() {
             let active = resolveActiveOutbound(proxiesObj: lastProxiesObj)
             currentNodeNameLabel.stringValue = active.name.isEmpty ? nodeTag : active.name
             currentNodeAutoBadge.isHidden = !active.isAuto

@@ -213,6 +213,8 @@ enum ProxyModeConfig {
     /// existing groups, so `preferredProxyTag` still resolves to 节点选择.
     private static func ensureGlobalSelector(in outbounds: [[String: Any]]) -> [[String: Any]] {
         let virtualTypes: Set<String> = ["selector", "urltest", "url-test", "fallback", "direct", "block", "dns"]
+        let groupTypes: Set<String> = ["selector", "urltest", "url-test", "fallback"]
+        let builtInGroups: Set<String> = [TungBoxConfig.tagAuto, TungBoxConfig.tagManual, TungBoxConfig.tagGlobal]
         let nodeTags = outbounds.compactMap { outbound -> String? in
             let type = (outbound["type"] as? String ?? "").lowercased()
             guard !virtualTypes.contains(type), let tag = outbound["tag"] as? String else { return nil }
@@ -220,8 +222,16 @@ enum ProxyModeConfig {
         }
         guard !nodeTags.isEmpty else { return outbounds }
 
+        let customGroupTags = outbounds.compactMap { outbound -> String? in
+            let type = (outbound["type"] as? String ?? "").lowercased()
+            guard groupTypes.contains(type),
+                  let tag = outbound["tag"] as? String,
+                  !builtInGroups.contains(tag) else { return nil }
+            return tag
+        }
+
         let hasAuto = outbounds.contains { ($0["tag"] as? String) == TungBoxConfig.tagAuto }
-        let members = (hasAuto ? [TungBoxConfig.tagAuto] : []) + nodeTags
+        let members = (hasAuto ? [TungBoxConfig.tagAuto] : []) + customGroupTags + nodeTags
         let defaultMember = hasAuto ? TungBoxConfig.tagAuto : (nodeTags.first ?? "")
 
         var outbounds = outbounds

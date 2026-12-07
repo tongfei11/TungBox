@@ -294,6 +294,33 @@ final class Store: @unchecked Sendable {
         subscriptionFolder(for: subscriptionID).appendingPathComponent("custom-rules.json")
     }
 
+    func customNodeGroupsURL(for subscriptionID: UUID) -> URL {
+        subscriptionFolder(for: subscriptionID).appendingPathComponent("custom-node-groups.json")
+    }
+
+    func loadCustomNodeGroups(for subscriptionID: UUID) -> [CustomNodeGroup] {
+        let url = customNodeGroupsURL(for: subscriptionID)
+        guard let data = try? Data(contentsOf: url),
+              let stored = try? JSONDecoder().decode([CustomNodeGroup].self, from: data) else {
+            return []
+        }
+        return stored.sorted {
+            $0.createdAt == $1.createdAt ? $0.id.uuidString < $1.id.uuidString : $0.createdAt < $1.createdAt
+        }
+    }
+
+    func saveCustomNodeGroups(_ groups: [CustomNodeGroup], for subscriptionID: UUID) throws {
+        let url = customNodeGroupsURL(for: subscriptionID)
+        if groups.isEmpty {
+            if FileManager.default.fileExists(atPath: url.path) {
+                try FileManager.default.removeItem(at: url)
+            }
+            return
+        }
+        let data = try JSONEncoder.pretty.encode(groups)
+        try data.write(to: url, options: .atomic)
+    }
+
     func configURL(for profile: ConfigProfile) -> URL {
         let url = baseURL.appendingPathComponent(profile.fileName)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

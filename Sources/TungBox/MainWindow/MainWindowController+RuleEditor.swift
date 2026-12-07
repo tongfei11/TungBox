@@ -484,6 +484,11 @@ extension MainWindowController {
         customRuleStrategyPopup.addItems(withTitles: ["DIRECT", "REJECT"])
         customRuleStrategyPopup.menu?.addItem(NSMenuItem.separator())
         customRuleStrategyPopup.addItems(withTitles: ["Proxy", "AUTO"])
+        let groupTags = activeCustomNodeGroupTags()
+        if !groupTags.isEmpty {
+            customRuleStrategyPopup.menu?.addItem(NSMenuItem.separator())
+            customRuleStrategyPopup.addItems(withTitles: groupTags)
+        }
         let nodeTags = nodes.map(\.tag).filter { !$0.isEmpty }
         if !nodeTags.isEmpty {
             customRuleStrategyPopup.menu?.addItem(NSMenuItem.separator())

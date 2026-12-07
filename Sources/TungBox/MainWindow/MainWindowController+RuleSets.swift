@@ -397,6 +397,11 @@ extension MainWindowController {
         popup.addItems(withTitles: ["DIRECT", "REJECT"])
         popup.menu?.addItem(NSMenuItem.separator())
         popup.addItems(withTitles: ["Proxy", "AUTO"])
+        let groupTags = activeCustomNodeGroupTags()
+        if !groupTags.isEmpty {
+            popup.menu?.addItem(NSMenuItem.separator())
+            popup.addItems(withTitles: groupTags)
+        }
         let nodeTags = nodes.map(\.tag).filter { !$0.isEmpty }
         if !nodeTags.isEmpty {
             popup.menu?.addItem(NSMenuItem.separator())

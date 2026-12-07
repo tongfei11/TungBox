@@ -37,6 +37,7 @@ extension MainWindowController {
             UserDefaults.standard.removeObject(forKey: "activeSubscriptionID")
         }
         refreshActiveSubscriptionDescription()
+        loadCustomNodeGroupsForCurrentSubscription()
         if loadedTabIndices.contains(3) {
             subscriptionTable.reloadData()
         }

@@ -43,6 +43,73 @@ struct NodeGroupInfo {
     var current: String
 }
 
+enum NodeGroupType: String, Codable, Equatable, Sendable {
+    case urltest
+    case selector
+}
+
+enum NodeGroupMatchMode: String, Codable, Equatable, Sendable {
+    case keyword
+    case manual
+}
+
+/// User-defined node group persisted per subscription. Keyword-matched groups
+/// automatically re-evaluate their members whenever the subscription refreshes.
+struct CustomNodeGroup: Codable, Equatable, Sendable {
+    var id: UUID
+    var subscriptionID: UUID
+    var name: String
+    var type: NodeGroupType
+    var matchMode: NodeGroupMatchMode
+    var keywords: [String]
+    var excludeKeywords: [String]
+    var manualNodes: [String]
+    var enabled: Bool
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        subscriptionID: UUID,
+        name: String,
+        type: NodeGroupType = .urltest,
+        matchMode: NodeGroupMatchMode = .keyword,
+        keywords: [String] = [],
+        excludeKeywords: [String] = [],
+        manualNodes: [String] = [],
+        enabled: Bool = true,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.subscriptionID = subscriptionID
+        self.name = name
+        self.type = type
+        self.matchMode = matchMode
+        self.keywords = keywords
+        self.excludeKeywords = excludeKeywords
+        self.manualNodes = manualNodes
+        self.enabled = enabled
+        self.createdAt = createdAt
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, subscriptionID, name, type, matchMode, keywords, excludeKeywords, manualNodes, enabled, createdAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        subscriptionID = try c.decode(UUID.self, forKey: .subscriptionID)
+        name = try c.decode(String.self, forKey: .name)
+        type = try c.decodeIfPresent(NodeGroupType.self, forKey: .type) ?? .urltest
+        matchMode = try c.decodeIfPresent(NodeGroupMatchMode.self, forKey: .matchMode) ?? .keyword
+        keywords = try c.decodeIfPresent([String].self, forKey: .keywords) ?? []
+        excludeKeywords = try c.decodeIfPresent([String].self, forKey: .excludeKeywords) ?? []
+        manualNodes = try c.decodeIfPresent([String].self, forKey: .manualNodes) ?? []
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+    }
+}
+
 struct RuleInfo {
     var customRuleID: UUID?
     var enabled: Bool

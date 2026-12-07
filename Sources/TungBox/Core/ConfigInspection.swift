@@ -161,6 +161,20 @@ enum ConfigInspection {
         } else {
             lines.append("  未找到 节点选择 selector 分组")
         }
+        let customGroupOutbounds = outbounds.filter { outbound in
+            let type = ((outbound["type"] as? String) ?? "").lowercased()
+            let tag = (outbound["tag"] as? String) ?? ""
+            return NodeGroupProjector.groupOutboundTypes.contains(type)
+                && !NodeGroupProjector.builtInGroupTags.contains(tag)
+        }
+        for group in customGroupOutbounds {
+            let tag = (group["tag"] as? String) ?? "未命名"
+            let type = (group["type"] as? String) ?? "urltest"
+            let members = group["outbounds"] as? [String] ?? []
+            lines.append("  \(tag) (自定义 · \(type))")
+            lines.append("    节点数: \(members.count)")
+            lines.append("    成员: \(joined(members))")
+        }
         lines.append("  直连: direct")
         lines.append("  订阅节点: \(nodeOutbounds.count) 个")
         for outbound in nodeOutbounds {

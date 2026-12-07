@@ -2,6 +2,27 @@ import Foundation
 
 /// Pure string matching helper for converting proxy node tags/names into country/region flag Emojis.
 enum CountryFlagHelper {
+    struct RegionPreset: Equatable, Sendable {
+        let name: String
+        let keywords: [String]
+    }
+
+    /// Common country/region templates for one-click filling when creating a custom node group.
+    static let regionPresets: [RegionPreset] = [
+        RegionPreset(name: "🇭🇰 香港", keywords: ["香港", "HK", "Hong Kong", "HongKong"]),
+        RegionPreset(name: "🇹🇼 台湾", keywords: ["台湾", "TW", "Taiwan", "台北"]),
+        RegionPreset(name: "🇯🇵 日本", keywords: ["日本", "JP", "Japan", "东京", "大阪"]),
+        RegionPreset(name: "🇸🇬 新加坡", keywords: ["新加坡", "SG", "Singapore", "狮城"]),
+        RegionPreset(name: "🇺🇸 美国", keywords: ["美国", "US", "United States", "America"]),
+        RegionPreset(name: "🇬🇧 英国", keywords: ["英国", "UK", "GB", "Britain", "London", "伦敦"]),
+        RegionPreset(name: "🇩🇪 德国", keywords: ["德国", "DE", "Germany", "Frankfurt", "法兰克福"]),
+        RegionPreset(name: "🇰🇷 韩国", keywords: ["韩国", "KR", "Korea", "Seoul", "首尔"]),
+        RegionPreset(name: "🇨🇦 加拿大", keywords: ["加拿大", "CA", "Canada"]),
+        RegionPreset(name: "🇦🇺 澳大利亚", keywords: ["澳大利亚", "澳洲", "AU", "Australia", "Sydney", "悉尼"]),
+        RegionPreset(name: "🇫🇷 法国", keywords: ["法国", "FR", "France", "Paris", "巴黎"]),
+        RegionPreset(name: "🇳🇱 荷兰", keywords: ["荷兰", "NL", "Netherlands", "Amsterdam"])
+    ]
+
     private static let flagRules: [(keywords: [String], flag: String)] = [
         (["香港", "hk", "hongkong", "hong kong"], "🇭🇰"),
         (["台湾", "tw", "taiwan", "台北"], "🇹🇼"),

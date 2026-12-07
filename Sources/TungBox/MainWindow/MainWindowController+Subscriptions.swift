@@ -645,17 +645,26 @@ extension MainWindowController {
         let configURL = store.configURL(for: profile)
         let baseURL = store.ruleBaseURL(for: subscription.id)
         let projectionURL = store.ruleProjectionURL(for: subscription.id)
+        let savedCustomGroups = store.loadCustomNodeGroups(for: subscription.id)
         var resolvedConfig = config
+        var unmatchedGroups: [String] = []
+        if !savedCustomGroups.isEmpty, let parsedBase = parseConfigObject(from: config) {
+            let groupProjection = NodeGroupProjector.project(config: parsedBase, customGroups: savedCustomGroups)
+            unmatchedGroups = groupProjection.unmatchedGroupNames
+            if let rendered = try? renderConfig(groupProjection.config) {
+                resolvedConfig = rendered
+            }
+        }
         if FileManager.default.fileExists(atPath: configURL.path),
            let existingText = try? String(contentsOf: configURL, encoding: .utf8) {
-            resolvedConfig = ProxyModeConfig.preserveSelectorDefaults(from: existingText, into: config)
+            resolvedConfig = ProxyModeConfig.preserveSelectorDefaults(from: existingText, into: resolvedConfig)
         }
         var snapshots: [(URL, Data?)] = []
         do {
             for url in [configURL, baseURL, projectionURL] {
                 snapshots.append((url, FileManager.default.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil))
             }
-            try store.saveRuleBase(resolvedConfig, for: subscription.id)
+            try store.saveRuleBase(config, for: subscription.id)
             let merged = try renderConfig(try applyCustomRules(to: resolvedConfig, subscriptionID: subscription.id))
             try checkRuleSetConfig(merged)
             try Data(merged.utf8).write(to: configURL, options: .atomic)
@@ -702,6 +711,9 @@ extension MainWindowController {
             refreshHomeFeatureStatus()
         }
         appendLog("[订阅] \(subscription.name) 已刷新并写入配置\n")
+        if !unmatchedGroups.isEmpty {
+            appendLog("[节点组] 订阅「\(subscription.name)」刷新后以下自定义节点组匹配 0 个节点，暂未生效：\(unmatchedGroups.joined(separator: "、"))\n")
+        }
         RecentStatusTracker.shared.record("订阅「\(subscription.name)」已更新", level: .success)
         showToast("订阅「\(subscription.name)」已更新", style: .success)
 
