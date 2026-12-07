@@ -559,6 +559,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         customRuleValueStack = nil
         nodeTileActions.removeAll()
         groupTestActions.removeAll()
+        customGroupButtonActions.removeAll()
+        customNodeGroupDialogContext?.cleanupObservers()
+        customNodeGroupDialogContext = nil
         nextNodeTileTag = 1
         nodeGroupsViewNeedsRefresh = true
         ruleRows.removeAll()

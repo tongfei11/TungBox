@@ -50,13 +50,13 @@ extension MainWindowController {
         testButton.action = #selector(testAllNodesClicked)
         testButton.translatesAutoresizingMaskIntoConstraints = false
         testButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
-        ConsoleControlLayout.equalizeActionWidths([addGroupButton, testButton])
 
         let spacer = NSView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let topBar = NSStackView(views: [nodesModeControl, spacer, addGroupButton, testButton])
+        ConsoleControlLayout.equalizeActionWidths([addGroupButton, testButton])
         topBar.orientation = .horizontal
         topBar.spacing = 10
         topBar.alignment = .centerY
@@ -99,7 +99,7 @@ extension MainWindowController {
             topBar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
             topBar.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 18),
             topBar.heightAnchor.constraint(equalToConstant: 38),
-            nodesModeControl.widthAnchor.constraint(equalToConstant: 480),
+            nodesModeControl.widthAnchor.constraint(equalToConstant: 420),
 
             scroll.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),

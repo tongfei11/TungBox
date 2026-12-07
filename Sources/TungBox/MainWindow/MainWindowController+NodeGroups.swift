@@ -132,6 +132,8 @@ extension MainWindowController {
     // MARK: - Dialog
 
     private func presentCustomNodeGroupDialog(existing: CustomNodeGroup?) {
+        customNodeGroupDialogContext?.cleanupObservers()
+        customNodeGroupDialogContext = nil
         let isEditing = existing != nil
 
         func sectionLabel(_ title: String) -> NSTextField {
