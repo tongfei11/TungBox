@@ -10,6 +10,7 @@ final class CustomNodeGroupDialogContext {
     let matchModeControl: MD3SegmentedControl
     let keywordsField: MD3TextField
     let excludeField: MD3TextField
+    let regexCheckbox: MD3Checkbox
     let previewLabel: NSTextField
     let keywordContainer: NSView
     let manualContainer: NSView
@@ -33,6 +34,7 @@ final class CustomNodeGroupDialogContext {
         matchModeControl: MD3SegmentedControl,
         keywordsField: MD3TextField,
         excludeField: MD3TextField,
+        regexCheckbox: MD3Checkbox,
         previewLabel: NSTextField,
         keywordContainer: NSView,
         manualContainer: NSView,
@@ -47,6 +49,7 @@ final class CustomNodeGroupDialogContext {
         self.matchModeControl = matchModeControl
         self.keywordsField = keywordsField
         self.excludeField = excludeField
+        self.regexCheckbox = regexCheckbox
         self.previewLabel = previewLabel
         self.keywordContainer = keywordContainer
         self.manualContainer = manualContainer
@@ -176,21 +179,26 @@ extension MainWindowController {
         matchModeControl.heightAnchor.constraint(equalToConstant: 34).isActive = true
 
         // Keyword mode fields
+        let initialUseRegex = existing?.useRegex ?? false
         let keywordsField = MD3TextField()
-        keywordsField.stringValue = existing?.keywords.joined(separator: ", ") ?? ""
-        keywordsField.placeholderString = "用逗号分隔，如 美国, US, United States"
+        keywordsField.stringValue = existing.map { $0.useRegex ? $0.keywords.joined(separator: "\n") : $0.keywords.joined(separator: ", ") } ?? ""
         keywordsField.translatesAutoresizingMaskIntoConstraints = false
         keywordsField.heightAnchor.constraint(equalToConstant: 36).isActive = true
         keywordsField.target = self
         keywordsField.action = #selector(customNodeGroupKeywordsChanged)
 
         let excludeField = MD3TextField()
-        excludeField.stringValue = existing?.excludeKeywords.joined(separator: ", ") ?? ""
-        excludeField.placeholderString = "可选，排除包含这些词的节点，如 倍率, 家宽"
+        excludeField.stringValue = existing.map { $0.useRegex ? $0.excludeKeywords.joined(separator: "\n") : $0.excludeKeywords.joined(separator: ", ") } ?? ""
         excludeField.translatesAutoresizingMaskIntoConstraints = false
         excludeField.heightAnchor.constraint(equalToConstant: 36).isActive = true
         excludeField.target = self
         excludeField.action = #selector(customNodeGroupKeywordsChanged)
+
+        let regexCheckbox = MD3Checkbox()
+        regexCheckbox.title = "使用正则表达式匹配（不区分大小写）"
+        regexCheckbox.isChecked = initialUseRegex
+        regexCheckbox.target = self
+        regexCheckbox.action = #selector(customNodeGroupRegexToggled)
 
         let previewLabel = NSTextField(labelWithString: "")
         previewLabel.font = .systemFont(ofSize: 11.5)
@@ -200,14 +208,15 @@ extension MainWindowController {
         previewLabel.translatesAutoresizingMaskIntoConstraints = false
         registerThemeObserver { [weak previewLabel] in previewLabel?.textColor = MD3.onSurfaceVariant }
 
-        let keywordHint = NSTextField(labelWithString: "刷新订阅（含定时刷新）时会自动按关键词重新匹配最新节点。")
+        let keywordHint = NSTextField(labelWithString: "刷新订阅（含定时刷新）时会自动按规则重新匹配最新节点。")
         keywordHint.font = .systemFont(ofSize: 11)
         keywordHint.textColor = MD3.onSurfaceVariant
         keywordHint.translatesAutoresizingMaskIntoConstraints = false
 
         let keywordStack = NSStackView(views: [
-            sectionLabel("包含关键词"), keywordsField,
-            sectionLabel("排除关键词（可选）"), excludeField,
+            sectionLabel("包含关键词 / 正则"), keywordsField,
+            sectionLabel("排除关键词 / 正则（可选）"), excludeField,
+            regexCheckbox,
             previewLabel,
             keywordHint
         ])
@@ -312,6 +321,7 @@ extension MainWindowController {
             matchModeControl: matchModeControl,
             keywordsField: keywordsField,
             excludeField: excludeField,
+            regexCheckbox: regexCheckbox,
             previewLabel: previewLabel,
             keywordContainer: keywordContainer,
             manualContainer: manualContainer,
@@ -320,6 +330,7 @@ extension MainWindowController {
             modeSlotStack: modeSlotStack
         )
         customNodeGroupDialogContext = ctx
+        updateCustomNodeGroupFieldPlaceholders()
 
         let activeModeView = (existing?.matchMode == .manual) ? manualContainer : keywordContainer
         modeSlotStack.addArrangedSubview(activeModeView)
@@ -388,8 +399,9 @@ extension MainWindowController {
             let name = ctx.nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             let type: NodeGroupType = ctx.typeControl.selectedSegment == 1 ? .selector : .urltest
             let matchMode: NodeGroupMatchMode = ctx.matchModeControl.selectedSegment == 1 ? .manual : .keyword
-            let keywords = NodeGroupProjector.parseKeywords(ctx.keywordsField.stringValue)
-            let excludes = NodeGroupProjector.parseKeywords(ctx.excludeField.stringValue)
+            let useRegex = matchMode == .keyword && ctx.regexCheckbox.isChecked
+            let keywords = NodeGroupProjector.parsePatterns(ctx.keywordsField.stringValue, useRegex: useRegex)
+            let excludes = NodeGroupProjector.parsePatterns(ctx.excludeField.stringValue, useRegex: useRegex)
             let manualNodes = ctx.manualCheckboxes.filter { $0.checkbox.isChecked }.map(\.tag)
 
             Task { @MainActor in
@@ -400,6 +412,7 @@ extension MainWindowController {
                     matchMode: matchMode,
                     keywords: keywords,
                     excludeKeywords: excludes,
+                    useRegex: useRegex,
                     manualNodes: manualNodes
                 )
                 if ok {
@@ -422,12 +435,34 @@ extension MainWindowController {
         guard CountryFlagHelper.regionPresets.indices.contains(idx) else { return }
         let preset = CountryFlagHelper.regionPresets[idx]
         ctx.nameField.stringValue = preset.name
-        ctx.keywordsField.stringValue = preset.keywords.joined(separator: ", ")
+        if ctx.regexCheckbox.isChecked {
+            ctx.keywordsField.stringValue = preset.keywords
+                .map(NSRegularExpression.escapedPattern(for:))
+                .joined(separator: "|")
+        } else {
+            ctx.keywordsField.stringValue = preset.keywords.joined(separator: ", ")
+        }
         if ctx.matchModeControl.selectedSegment != 0 {
             ctx.matchModeControl.selectedSegment = 0
             customNodeGroupMatchModeChanged()
         }
         updateCustomNodeGroupPreview()
+    }
+
+    @objc private func customNodeGroupRegexToggled() {
+        updateCustomNodeGroupFieldPlaceholders()
+        updateCustomNodeGroupPreview()
+    }
+
+    private func updateCustomNodeGroupFieldPlaceholders() {
+        guard let ctx = customNodeGroupDialogContext else { return }
+        if ctx.regexCheckbox.isChecked {
+            ctx.keywordsField.placeholderString = "输入正则表达式，如 (HK|香港)(?!.*倍率)"
+            ctx.excludeField.placeholderString = "可选，排除匹配此正则的节点，如 (倍率|过期|官网)"
+        } else {
+            ctx.keywordsField.placeholderString = "用逗号分隔，如 美国, US, United States"
+            ctx.excludeField.placeholderString = "可选，排除包含这些词的节点，如 倍率, 家宽"
+        }
     }
 
     @objc private func customNodeGroupMatchModeChanged() {
@@ -460,10 +495,11 @@ extension MainWindowController {
 
     private func updateCustomNodeGroupPreview() {
         guard let ctx = customNodeGroupDialogContext else { return }
-        let keywords = NodeGroupProjector.parseKeywords(ctx.keywordsField.stringValue)
-        let excludes = NodeGroupProjector.parseKeywords(ctx.excludeField.stringValue)
+        let useRegex = ctx.regexCheckbox.isChecked
+        let keywords = NodeGroupProjector.parsePatterns(ctx.keywordsField.stringValue, useRegex: useRegex)
+        let excludes = NodeGroupProjector.parsePatterns(ctx.excludeField.stringValue, useRegex: useRegex)
         if keywords.isEmpty {
-            ctx.previewLabel.stringValue = "请输入关键词以预览匹配到的节点"
+            ctx.previewLabel.stringValue = useRegex ? "请输入正则表达式以预览匹配到的节点" : "请输入关键词以预览匹配到的节点"
             ctx.previewLabel.textColor = MD3.onSurfaceVariant
             return
         }
@@ -472,9 +508,17 @@ extension MainWindowController {
             name: "preview",
             matchMode: .keyword,
             keywords: keywords,
-            excludeKeywords: excludes
+            excludeKeywords: excludes,
+            useRegex: useRegex
         )
-        let matched = NodeGroupProjector.matchingNodeTags(for: probe, in: nodes.map(\.tag))
+        let matched: [String]
+        do {
+            matched = try NodeGroupProjector.matchingNodeTagsOrThrow(for: probe, in: nodes.map(\.tag))
+        } catch {
+            ctx.previewLabel.stringValue = error.localizedDescription
+            ctx.previewLabel.textColor = MD3.error
+            return
+        }
         if matched.isEmpty {
             ctx.previewLabel.stringValue = "当前订阅暂无匹配节点（仍可保存，后续订阅刷新匹配到后自动生效）"
             ctx.previewLabel.textColor = MD3.warning
@@ -501,6 +545,7 @@ extension MainWindowController {
         matchMode: NodeGroupMatchMode,
         keywords: [String],
         excludeKeywords: [String],
+        useRegex: Bool,
         manualNodes: [String]
     ) async -> Bool {
         guard let sub = currentSubscription() else {
@@ -515,6 +560,7 @@ extension MainWindowController {
             matchMode: matchMode,
             keywords: keywords,
             excludeKeywords: excludeKeywords,
+            useRegex: useRegex,
             manualNodes: manualNodes,
             enabled: existing?.enabled ?? true,
             createdAt: existing?.createdAt ?? Date()
@@ -557,6 +603,28 @@ extension MainWindowController {
         var updatedGroups = previousGroups
         mutate(&updatedGroups)
 
+        var renamedTags: [String: String] = [:]
+        let previousByID = Dictionary(uniqueKeysWithValues: previousGroups.map { ($0.id, $0) })
+        for group in updatedGroups {
+            if let old = previousByID[group.id] {
+                let oldName = old.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                let newName = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !oldName.isEmpty, !newName.isEmpty, oldName != newName {
+                    renamedTags[oldName] = newName
+                }
+            }
+        }
+
+        let previousCustomRules = customRules
+        let previousRuleSets = store.loadRuleSets(for: sub.id).valid
+        let rewriteResult = NodeGroupProjector.rewriteReferences(
+            renamedTags: renamedTags,
+            subscriptionID: sub.id,
+            customRules: previousCustomRules,
+            ruleSets: previousRuleSets
+        )
+        let changedRuleSets = zip(previousRuleSets, rewriteResult.ruleSets).filter { $0.0 != $0.1 }
+
         let previousEditor = editor.string
         do {
             try ensureRuleBase(for: sub)
@@ -566,33 +634,63 @@ extension MainWindowController {
             let groupProjection = NodeGroupProjector.project(
                 config: currentConfig,
                 customGroups: updatedGroups,
-                managedTags: previousManagedTags
+                managedTags: previousManagedTags,
+                renamedTags: renamedTags
             )
             let intermediateText = try renderConfig(groupProjection.config)
-            let mergedConfig = try applyCustomRules(to: intermediateText, subscriptionID: sub.id)
+            let mergedConfig = try applyCustomRules(
+                to: intermediateText,
+                subscriptionID: sub.id,
+                customRulesOverride: rewriteResult.customRules,
+                ruleSetsOverride: rewriteResult.ruleSets
+            )
             let candidateText = try renderConfig(mergedConfig)
 
             try store.saveCustomNodeGroups(updatedGroups, for: sub.id)
             customNodeGroups = updatedGroups
 
+            var savedRuleSets: [CustomRuleSet] = []
             do {
+                if rewriteResult.updatedRuleCount > 0 {
+                    customRules = rewriteResult.customRules
+                    store.saveCustomRules(customRules)
+                }
+                for (originalSet, updatedSet) in changedRuleSets {
+                    try store.saveRuleSet(updatedSet)
+                    savedRuleSets.append(originalSet)
+                }
                 try await commitRuleConfig(candidateText, previous: previousEditor)
             } catch {
                 customNodeGroups = previousGroups
                 try? store.saveCustomNodeGroups(previousGroups, for: sub.id)
+                if rewriteResult.updatedRuleCount > 0 {
+                    customRules = previousCustomRules
+                    store.saveCustomRules(previousCustomRules)
+                }
+                for originalSet in savedRuleSets {
+                    try? store.saveRuleSet(originalSet)
+                }
+                loadRuleSetsForCurrentSubscription()
                 throw error
             }
 
+            if rewriteResult.updatedRuleSetCount > 0 {
+                loadRuleSetsForCurrentSubscription()
+            }
             refreshNodesFromEditor()
             refreshRulesFromEditor()
 
+            var toastText = actionDescription
+            if rewriteResult.totalUpdatedCount > 0 {
+                toastText += "（已同步更新 \(rewriteResult.totalUpdatedCount) 条关联规则/规则集）"
+            }
             if !groupProjection.unmatchedGroupNames.isEmpty {
                 let names = groupProjection.unmatchedGroupNames.joined(separator: "、")
-                appendLog("[节点组] \(actionDescription)（\(names) 当前匹配 0 个节点，暂未写入出站）\n")
+                appendLog("[节点组] \(toastText)（\(names) 当前匹配 0 个节点，暂未写入出站）\n")
             } else {
-                appendLog("[节点组] \(actionDescription)\n")
+                appendLog("[节点组] \(toastText)\n")
             }
-            showToast(actionDescription, style: .success)
+            showToast(toastText, style: .success)
             return true
         } catch {
             showError(error)

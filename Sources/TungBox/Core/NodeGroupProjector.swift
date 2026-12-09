@@ -35,6 +35,59 @@ enum NodeGroupProjector {
         let unmatchedGroupNames: [String]
     }
 
+    struct RenameReferencesResult: Equatable {
+        let customRules: [CustomRule]
+        let ruleSets: [CustomRuleSet]
+        let updatedRuleCount: Int
+        let updatedRuleSetCount: Int
+
+        var totalUpdatedCount: Int { updatedRuleCount + updatedRuleSetCount }
+    }
+
+    /// Rewrites custom rules and rule sets belonging to `subscriptionID` that reference
+    /// any renamed group tag in `renamedTags` (`oldTag -> newTag`).
+    static func rewriteReferences(
+        renamedTags: [String: String],
+        subscriptionID: UUID,
+        customRules: [CustomRule],
+        ruleSets: [CustomRuleSet]
+    ) -> RenameReferencesResult {
+        guard !renamedTags.isEmpty else {
+            return RenameReferencesResult(
+                customRules: customRules,
+                ruleSets: ruleSets,
+                updatedRuleCount: 0,
+                updatedRuleSetCount: 0
+            )
+        }
+        var updatedRuleCount = 0
+        let updatedRules = customRules.map { rule -> CustomRule in
+            guard rule.subscriptionID == subscriptionID,
+                  let replacement = renamedTags[rule.strategy],
+                  replacement != rule.strategy else { return rule }
+            var copy = rule
+            copy.strategy = replacement
+            updatedRuleCount += 1
+            return copy
+        }
+        var updatedRuleSetCount = 0
+        let updatedRuleSets = ruleSets.map { set -> CustomRuleSet in
+            guard set.subscriptionID == subscriptionID,
+                  let replacement = renamedTags[set.outbound],
+                  replacement != set.outbound else { return set }
+            var copy = set
+            copy.outbound = replacement
+            updatedRuleSetCount += 1
+            return copy
+        }
+        return RenameReferencesResult(
+            customRules: updatedRules,
+            ruleSets: updatedRuleSets,
+            updatedRuleCount: updatedRuleCount,
+            updatedRuleSetCount: updatedRuleSetCount
+        )
+    }
+
     /// Splits a user-entered keyword list by commas (ASCII / CJK), semicolons, or newlines.
     static func parseKeywords(_ raw: String) -> [String] {
         let separators = CharacterSet(charactersIn: ",，;；\r\n")
@@ -49,6 +102,32 @@ enum NodeGroupProjector {
             }
         }
         return result
+    }
+
+    /// Parses include/exclude patterns. In regex mode, commas (e.g. `{1,3}`) are preserved
+    /// and patterns are split only by newlines.
+    static func parsePatterns(_ raw: String, useRegex: Bool) -> [String] {
+        guard useRegex else { return parseKeywords(raw) }
+        var seen = Set<String>()
+        var result: [String] = []
+        for piece in raw.components(separatedBy: .newlines) {
+            let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if seen.insert(trimmed).inserted {
+                result.append(trimmed)
+            }
+        }
+        return result
+    }
+
+    static func compileRegexes(_ patterns: [String]) throws -> [NSRegularExpression] {
+        try patterns.map { pattern in
+            do {
+                return try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            } catch {
+                throw NSError.user("正则表达式无效「\(pattern)」：\(error.localizedDescription)")
+            }
+        }
     }
 
     static func physicalNodeTags(in config: [String: Any]) -> [String] {
@@ -87,7 +166,14 @@ enum NodeGroupProjector {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
             guard !validKeywords.isEmpty else {
-                throw NSError.user("请至少填写一个包含关键词")
+                throw NSError.user(group.useRegex ? "请填写包含正则表达式" : "请至少填写一个包含关键词")
+            }
+            if group.useRegex {
+                _ = try compileRegexes(validKeywords)
+                let validExcludes = group.excludeKeywords
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                _ = try compileRegexes(validExcludes)
             }
         case .manual:
             let validNodes = group.manualNodes
@@ -99,11 +185,28 @@ enum NodeGroupProjector {
         }
     }
 
-    /// Returns the physical node tags from `nodeTags` that match `group`,
-    /// preserving the subscription's node order (for keyword mode) or manual order.
-    static func matchingNodeTags(for group: CustomNodeGroup, in nodeTags: [String]) -> [String] {
+    /// Returns matching physical node tags or throws if regex compilation fails.
+    static func matchingNodeTagsOrThrow(for group: CustomNodeGroup, in nodeTags: [String]) throws -> [String] {
         switch group.matchMode {
         case .keyword:
+            if group.useRegex {
+                let includePatterns = group.keywords
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                guard !includePatterns.isEmpty else { return [] }
+                let excludePatterns = group.excludeKeywords
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                let includeRegexes = try compileRegexes(includePatterns)
+                let excludeRegexes = try compileRegexes(excludePatterns)
+                return nodeTags.filter { tag in
+                    let range = NSRange(tag.startIndex..<tag.endIndex, in: tag)
+                    let hitInclude = includeRegexes.contains { $0.firstMatch(in: tag, options: [], range: range) != nil }
+                    guard hitInclude else { return false }
+                    let hitExclude = excludeRegexes.contains { $0.firstMatch(in: tag, options: [], range: range) != nil }
+                    return !hitExclude
+                }
+            }
             let includes = group.keywords
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
                 .filter { !$0.isEmpty }
@@ -131,6 +234,12 @@ enum NodeGroupProjector {
         }
     }
 
+    /// Returns the physical node tags from `nodeTags` that match `group`,
+    /// preserving the subscription's node order (for keyword mode) or manual order.
+    static func matchingNodeTags(for group: CustomNodeGroup, in nodeTags: [String]) -> [String] {
+        (try? matchingNodeTagsOrThrow(for: group, in: nodeTags)) ?? []
+    }
+
     /// Projects enabled, non-empty custom node groups into `config["outbounds"]`
     /// and updates `节点选择` and `全局` selector member lists.
     ///
@@ -143,6 +252,7 @@ enum NodeGroupProjector {
         config: [String: Any],
         customGroups: [CustomNodeGroup],
         managedTags: Set<String> = [],
+        renamedTags: [String: String] = [:],
         urlTestURL: String = TungBoxConfig.urlTestURL,
         urlTestInterval: String = TungBoxConfig.urlTestIntervalString,
         urlTestTolerance: Int = TungBoxConfig.urlTestTolerance
@@ -152,17 +262,23 @@ enum NodeGroupProjector {
         let nodeTags = physicalNodeTags(in: config)
 
         let allManagedTags = managedTags
+            .union(renamedTags.keys)
             .union(customGroups.map(\.name))
             .subtracting(builtInGroupTags)
 
         // Capture existing selector defaults before stripping old custom groups so
-        // in-place edits preserve the user's current manual pick inside a custom selector.
+        // in-place edits and renames preserve the user's current manual pick inside a custom selector.
         var existingDefaults: [String: String] = [:]
         for outbound in outbounds {
             if (outbound["type"] as? String)?.lowercased() == "selector",
                let tag = outbound["tag"] as? String,
                let def = outbound["default"] as? String, !def.isEmpty {
                 existingDefaults[tag] = def
+            }
+        }
+        for (oldTag, newTag) in renamedTags {
+            if existingDefaults[newTag] == nil, let oldDefault = existingDefaults[oldTag] {
+                existingDefaults[newTag] = oldDefault
             }
         }
 
@@ -251,7 +367,8 @@ enum NodeGroupProjector {
             members.insert(contentsOf: toInsert, at: min(insertIndex, members.count))
 
             outbounds[idx]["outbounds"] = members
-            let currentDefault = outbounds[idx]["default"] as? String
+            let rawDefault = outbounds[idx]["default"] as? String
+            let currentDefault = rawDefault.map { renamedTags[$0] ?? $0 }
             if let currentDefault, members.contains(currentDefault) {
                 outbounds[idx]["default"] = currentDefault
             } else if members.contains(TungBoxConfig.tagAuto) {

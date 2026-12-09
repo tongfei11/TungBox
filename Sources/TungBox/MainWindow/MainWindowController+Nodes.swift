@@ -218,7 +218,9 @@ extension MainWindowController {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let customMeta = customNodeGroup(named: group.tag)
-        let matchTag = customMeta.map { $0.matchMode == .keyword ? " · 关键词" : " · 手动" } ?? ""
+        let matchTag = customMeta.map {
+            $0.matchMode == .keyword ? ($0.useRegex ? " · 正则" : " · 关键词") : " · 手动"
+        } ?? ""
         let metaLabel = NSTextField(labelWithString: "· \(groupDisplayType(group.type))\(matchTag) · \(group.members.count)/\(group.members.count)")
         metaLabel.font = .systemFont(ofSize: 10, weight: .medium)
         metaLabel.textColor = MD3.onSurfaceVariant
@@ -359,7 +361,7 @@ extension MainWindowController {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let typeText = group.type == .urltest ? "URLTest" : "Selector"
-        let matchText = group.matchMode == .keyword ? "关键词" : "手动"
+        let matchText = group.matchMode == .keyword ? (group.useRegex ? "正则" : "关键词") : "手动"
         let statusText = group.enabled ? "0 个匹配节点" : "已停用"
         let metaLabel = NSTextField(labelWithString: "· \(typeText) · \(matchText) · \(statusText)")
         metaLabel.font = .systemFont(ofSize: 10, weight: .medium)

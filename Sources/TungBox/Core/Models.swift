@@ -63,6 +63,7 @@ struct CustomNodeGroup: Codable, Equatable, Sendable {
     var matchMode: NodeGroupMatchMode
     var keywords: [String]
     var excludeKeywords: [String]
+    var useRegex: Bool
     var manualNodes: [String]
     var enabled: Bool
     var createdAt: Date
@@ -75,6 +76,7 @@ struct CustomNodeGroup: Codable, Equatable, Sendable {
         matchMode: NodeGroupMatchMode = .keyword,
         keywords: [String] = [],
         excludeKeywords: [String] = [],
+        useRegex: Bool = false,
         manualNodes: [String] = [],
         enabled: Bool = true,
         createdAt: Date = Date()
@@ -86,13 +88,14 @@ struct CustomNodeGroup: Codable, Equatable, Sendable {
         self.matchMode = matchMode
         self.keywords = keywords
         self.excludeKeywords = excludeKeywords
+        self.useRegex = useRegex
         self.manualNodes = manualNodes
         self.enabled = enabled
         self.createdAt = createdAt
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, subscriptionID, name, type, matchMode, keywords, excludeKeywords, manualNodes, enabled, createdAt
+        case id, subscriptionID, name, type, matchMode, keywords, excludeKeywords, useRegex, manualNodes, enabled, createdAt
     }
 
     init(from decoder: Decoder) throws {
@@ -104,6 +107,7 @@ struct CustomNodeGroup: Codable, Equatable, Sendable {
         matchMode = try c.decodeIfPresent(NodeGroupMatchMode.self, forKey: .matchMode) ?? .keyword
         keywords = try c.decodeIfPresent([String].self, forKey: .keywords) ?? []
         excludeKeywords = try c.decodeIfPresent([String].self, forKey: .excludeKeywords) ?? []
+        useRegex = try c.decodeIfPresent(Bool.self, forKey: .useRegex) ?? false
         manualNodes = try c.decodeIfPresent([String].self, forKey: .manualNodes) ?? []
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()

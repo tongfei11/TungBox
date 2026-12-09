@@ -124,7 +124,12 @@ extension MainWindowController {
 
         menu.addItem(.separator())
 
-        menu.addItem(proxyGroupMenu(title: "代理", group: TungBoxConfig.tagManual))
+        let currentMode = readMode(from: parseConfigObject(from: editor.string) ?? [:])
+        let primaryProxyGroup = (currentMode.caseInsensitiveCompare("Global") == .orderedSame
+            && nodeGroups.contains(where: { $0.tag == TungBoxConfig.tagGlobal }))
+            ? TungBoxConfig.tagGlobal
+            : TungBoxConfig.tagManual
+        menu.addItem(proxyGroupMenu(title: "代理", group: primaryProxyGroup, includeActiveSubgroupPicker: true))
         menu.addItem(proxyGroupMenu(title: "自动选择", group: TungBoxConfig.tagAuto))
 
         menu.addItem(.separator())
@@ -143,34 +148,58 @@ extension MainWindowController {
         menu.addItem(quit)
     }
 
-    private func proxyGroupMenu(title: String, group: String) -> NSMenuItem {
+    private func proxyGroupMenu(
+        title: String,
+        group: String,
+        includeLatencyTest: Bool = true,
+        includeActiveSubgroupPicker: Bool = false
+    ) -> NSMenuItem {
         let root = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         let menu = NSMenu()
         let groupInfo = nodeGroups.first { $0.tag == group }
         let members = groupInfo?.members ?? []
-        let isAuto = (group == TungBoxConfig.tagAuto)
-        
-        let testItem = NSMenuItem(title: "延迟测试", action: nil, keyEquivalent: "")
+        let groupType = groupInfo?.type.lowercased() ?? ""
+        let isReadOnly = (group == TungBoxConfig.tagAuto)
+            || ["urltest", "url-test", "fallback"].contains(groupType)
+
         let width = members.map { (trayProxyNodeTitle(for: $0).string + " (9999 ms)" as NSString)
             .size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width + 48 }.max() ?? 240
-        let testView = TrayLatencyTestView(width: max(240, width))
-        testView.onTest = { [weak self] in self?.testAllNodesClicked() }
-        testView.update(isTesting: nodeDelayTestState.isActive)
-        testItem.view = testView
-        menu.addItem(testItem)
-        menu.addItem(.separator())
+
+        if includeLatencyTest {
+            let testItem = NSMenuItem(title: "延迟测试", action: nil, keyEquivalent: "")
+            let testView = TrayLatencyTestView(width: max(240, width))
+            testView.onTest = { [weak self] in self?.testAllNodesClicked() }
+            testView.update(isTesting: nodeDelayTestState.isActive)
+            testItem.view = testView
+            menu.addItem(testItem)
+            menu.addItem(.separator())
+        }
+
+        if includeActiveSubgroupPicker,
+           let currentMember = groupInfo?.current,
+           currentMember != TungBoxConfig.tagAuto,
+           currentMember != group,
+           let activeSubgroup = nodeGroups.first(where: { $0.tag == currentMember }) {
+            let subMenuItem = proxyGroupMenu(
+                title: "当前分组：\(activeSubgroup.tag)",
+                group: activeSubgroup.tag,
+                includeLatencyTest: false,
+                includeActiveSubgroupPicker: false
+            )
+            menu.addItem(subMenuItem)
+            menu.addItem(.separator())
+        }
         
         if members.isEmpty {
             menu.addItem(NSMenuItem(title: "暂无节点", action: nil, keyEquivalent: ""))
         } else {
             for node in members {
                 let displayTitle = trayProxyNodeTitle(for: node)
-                let item = NSMenuItem(title: displayTitle.string, action: isAuto ? nil : #selector(proxyNodeFromTray(_:)), keyEquivalent: "")
+                let item = NSMenuItem(title: displayTitle.string, action: isReadOnly ? nil : #selector(proxyNodeFromTray(_:)), keyEquivalent: "")
                 item.attributedTitle = displayTitle
                 item.representedObject = ["group": group, "node": node]
-                if !isAuto {
+                if !isReadOnly {
                     item.target = self
-                    item.representedObject = ["group": group, "node": node]
                 } else {
                     item.isEnabled = false
                     let row = TrayReadOnlyNodeView(width: max(240, width))
@@ -209,20 +238,24 @@ extension MainWindowController {
 
     func refreshTrayMenuContents() {
         guard let menu = statusItem?.menu else { return }
-        for root in menu.items {
-            guard let submenu = root.submenu else { continue }
-            for item in submenu.items {
-                if let testView = item.view as? TrayLatencyTestView {
-                    testView.update(isTesting: nodeDelayTestState.isActive)
-                }
-                guard let info = item.representedObject as? [String: String],
-                      let node = info["node"], let group = info["group"] else { continue }
-                let title = trayProxyNodeTitle(for: node)
-                item.title = title.string
-                item.attributedTitle = title
-                item.state = nodeGroups.first(where: { $0.tag == group })?.current == node ? .on : .off
-                (item.view as? TrayReadOnlyNodeView)?.update(title: title, selected: item.state == .on)
+        refreshTraySubmenu(menu)
+    }
+
+    private func refreshTraySubmenu(_ menu: NSMenu) {
+        for item in menu.items {
+            if let submenu = item.submenu {
+                refreshTraySubmenu(submenu)
             }
+            if let testView = item.view as? TrayLatencyTestView {
+                testView.update(isTesting: nodeDelayTestState.isActive)
+            }
+            guard let info = item.representedObject as? [String: String],
+                  let node = info["node"], let group = info["group"] else { continue }
+            let title = trayProxyNodeTitle(for: node)
+            item.title = title.string
+            item.attributedTitle = title
+            item.state = nodeGroups.first(where: { $0.tag == group })?.current == node ? .on : .off
+            (item.view as? TrayReadOnlyNodeView)?.update(title: title, selected: item.state == .on)
         }
     }
 
@@ -231,7 +264,7 @@ extension MainWindowController {
         var delayStr: String? = nil
         
         if let group = nodeGroups.first(where: { $0.tag == node }),
-           ["urltest", "url-test", "fallback"].contains(group.type.lowercased()) {
+           NodeGroupProjector.groupOutboundTypes.contains(group.type.lowercased()) {
             let resolved = resolveActiveOutboundForGroup(groupTag: group.tag, proxiesObj: lastProxiesObj)
             let resolvedNode = resolved.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !resolvedNode.isEmpty, resolvedNode != node {

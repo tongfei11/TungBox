@@ -341,4 +341,177 @@ final class CustomNodeGroupTests: XCTestCase {
         XCTAssertEqual(store.loadCustomNodeGroups(for: subscriptionID), [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.customNodeGroupsURL(for: subscriptionID).path))
     }
+
+    // MARK: - Regex Matching, Validation & Backward-Compatible Decoding
+
+    func testParsePatternsPreservesCommasInRegexMode() {
+        let parsed = NodeGroupProjector.parsePatterns("HK\\s*\\d{1,3}\n(US|美国)(?!.*倍率)\nHK\\s*\\d{1,3}", useRegex: true)
+        XCTAssertEqual(parsed, ["HK\\s*\\d{1,3}", "(US|美国)(?!.*倍率)"])
+    }
+
+    func testRegexMatchingAndValidation() throws {
+        let nodeTags = [
+            "🇭🇰 香港 01",
+            "🇭🇰 HK 02 倍率",
+            "🇭🇰 HK 12",
+            "🇯🇵 日本 东京 01",
+            "🇺🇸 US 01 官网"
+        ]
+        let hkRegex = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇭🇰 香港正则",
+            matchMode: .keyword,
+            keywords: ["(HK|香港)(?!.*倍率)"],
+            useRegex: true
+        )
+        XCTAssertNoThrow(try NodeGroupProjector.validate(hkRegex, existing: [], nodeTags: nodeTags))
+        XCTAssertEqual(
+            try NodeGroupProjector.matchingNodeTagsOrThrow(for: hkRegex, in: nodeTags),
+            ["🇭🇰 香港 01", "🇭🇰 HK 12"]
+        )
+
+        let withExcludeRegex = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "美港正则",
+            matchMode: .keyword,
+            keywords: ["(HK|US)\\s*\\d{1,2}"],
+            excludeKeywords: ["(倍率|官网)"],
+            useRegex: true
+        )
+        XCTAssertEqual(
+            try NodeGroupProjector.matchingNodeTagsOrThrow(for: withExcludeRegex, in: nodeTags),
+            ["🇭🇰 HK 12"]
+        )
+
+        let invalidInclude = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "坏正则",
+            matchMode: .keyword,
+            keywords: ["[unclosed"],
+            useRegex: true
+        )
+        XCTAssertThrowsError(try NodeGroupProjector.validate(invalidInclude, existing: [], nodeTags: nodeTags))
+        XCTAssertThrowsError(try NodeGroupProjector.matchingNodeTagsOrThrow(for: invalidInclude, in: nodeTags))
+
+        let invalidExclude = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "坏排除正则",
+            matchMode: .keyword,
+            keywords: ["HK"],
+            excludeKeywords: ["(unclosed"],
+            useRegex: true
+        )
+        XCTAssertThrowsError(try NodeGroupProjector.validate(invalidExclude, existing: [], nodeTags: nodeTags))
+    }
+
+    func testCustomNodeGroupDecodingDefaultsUseRegexToFalseAndPersistsTrue() throws {
+        let legacyJSON = """
+        {
+          "id": "30000000-0000-0000-0000-000000000010",
+          "subscriptionID": "30000000-0000-0000-0000-000000000001",
+          "name": "🇭🇰 香港",
+          "type": "urltest",
+          "matchMode": "keyword",
+          "keywords": ["香港", "HK"]
+        }
+        """
+        let decoded = try JSONDecoder().decode(CustomNodeGroup.self, from: Data(legacyJSON.utf8))
+        XCTAssertFalse(decoded.useRegex)
+
+        let regexGroup = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇭🇰 香港正则",
+            keywords: ["(HK|香港)(?!.*倍率)"],
+            useRegex: true
+        )
+        let encoded = try JSONEncoder().encode(regexGroup)
+        let roundTripped = try JSONDecoder().decode(CustomNodeGroup.self, from: encoded)
+        XCTAssertTrue(roundTripped.useRegex)
+        XCTAssertEqual(roundTripped, regexGroup)
+    }
+
+    // MARK: - Rename Reference Propagation & Selector Defaults
+
+    func testRenameRewritesCustomRulesAndRuleSetsForSameSubscriptionOnly() {
+        let otherSubID = UUID(uuidString: "30000000-0000-0000-0000-000000000099")!
+        let rules = [
+            CustomRule(
+                id: UUID(), subscriptionID: subscriptionID,
+                type: "DOMAIN-SUFFIX", value: "openai.com", strategy: "🇺🇸 美国",
+                note: "", enabled: true, createdAt: Date(timeIntervalSince1970: 1)
+            ),
+            CustomRule(
+                id: UUID(), subscriptionID: subscriptionID,
+                type: "DOMAIN-SUFFIX", value: "example.com", strategy: "Proxy",
+                note: "", enabled: true, createdAt: Date(timeIntervalSince1970: 2)
+            ),
+            CustomRule(
+                id: UUID(), subscriptionID: otherSubID,
+                type: "DOMAIN-SUFFIX", value: "claude.ai", strategy: "🇺🇸 美国",
+                note: "", enabled: true, createdAt: Date(timeIntervalSince1970: 3)
+            )
+        ]
+        let ruleSets = [
+            CustomRuleSet(
+                id: UUID(), subscriptionID: subscriptionID,
+                name: "AI", outbound: "🇺🇸 美国",
+                rules: [RuleSetEntry(type: "DOMAIN-SUFFIX", value: "openai.com")],
+                enabled: true, createdAt: Date(timeIntervalSince1970: 1)
+            ),
+            CustomRuleSet(
+                id: UUID(), subscriptionID: otherSubID,
+                name: "OtherAI", outbound: "🇺🇸 美国",
+                rules: [RuleSetEntry(type: "DOMAIN-SUFFIX", value: "anthropic.com")],
+                enabled: true, createdAt: Date(timeIntervalSince1970: 2)
+            )
+        ]
+
+        let result = NodeGroupProjector.rewriteReferences(
+            renamedTags: ["🇺🇸 美国": "🇺🇸 美国专线"],
+            subscriptionID: subscriptionID,
+            customRules: rules,
+            ruleSets: ruleSets
+        )
+
+        XCTAssertEqual(result.updatedRuleCount, 1)
+        XCTAssertEqual(result.updatedRuleSetCount, 1)
+        XCTAssertEqual(result.customRules[0].strategy, "🇺🇸 美国专线")
+        XCTAssertEqual(result.customRules[1].strategy, "Proxy")
+        XCTAssertEqual(result.customRules[2].strategy, "🇺🇸 美国")
+        XCTAssertEqual(result.ruleSets[0].outbound, "🇺🇸 美国专线")
+        XCTAssertEqual(result.ruleSets[1].outbound, "🇺🇸 美国")
+    }
+
+    func testProjectionPreservesParentAndCustomSelectorDefaultsAcrossRename() {
+        let jp = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇯🇵 日本",
+            type: .selector,
+            matchMode: .keyword,
+            keywords: ["日本", "JP"]
+        )
+        let first = NodeGroupProjector.project(config: baseConfig(), customGroups: [jp])
+        var editedConfig = first.config
+        var outbounds = editedConfig["outbounds"] as? [[String: Any]] ?? []
+        if let idx = outbounds.firstIndex(where: { ($0["tag"] as? String) == "🇯🇵 日本" }) {
+            outbounds[idx]["default"] = "🇯🇵 JP Osaka 02"
+        }
+        if let idx = outbounds.firstIndex(where: { ($0["tag"] as? String) == TungBoxConfig.tagManual }) {
+            outbounds[idx]["default"] = "🇯🇵 日本"
+        }
+        editedConfig["outbounds"] = outbounds
+
+        var renamed = jp
+        renamed.name = "🇯🇵 日本专线"
+        let projected = NodeGroupProjector.project(
+            config: editedConfig,
+            customGroups: [renamed],
+            managedTags: ["🇯🇵 日本"],
+            renamedTags: ["🇯🇵 日本": "🇯🇵 日本专线"]
+        )
+
+        XCTAssertNil(outbound(named: "🇯🇵 日本", in: projected.config))
+        XCTAssertEqual(outbound(named: "🇯🇵 日本专线", in: projected.config)?["default"] as? String, "🇯🇵 JP Osaka 02")
+        XCTAssertEqual(outbound(named: TungBoxConfig.tagManual, in: projected.config)?["default"] as? String, "🇯🇵 日本专线")
+    }
 }

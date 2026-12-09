@@ -671,13 +671,18 @@ extension MainWindowController {
             .sorted { $0.createdAt < $1.createdAt }
     }
 
-    func applyCustomRules(to text: String, subscriptionID: UUID) throws -> [String: Any] {
+    func applyCustomRules(
+        to text: String,
+        subscriptionID: UUID,
+        customRulesOverride: [CustomRule]? = nil,
+        ruleSetsOverride: [CustomRuleSet]? = nil
+    ) throws -> [String: Any] {
         guard let config = parseConfigObject(from: text) else { throw NSError.user("当前配置不是有效 JSON") }
         let base = try store.baseRouteRules(for: subscriptionID)
-        let sets = store.loadRuleSets(for: subscriptionID).valid
+        let sets = ruleSetsOverride ?? store.loadRuleSets(for: subscriptionID).valid
         let projection = try RuleConfigProjector.project(
             config: config, subscriptionID: subscriptionID, base: base,
-            customRules: customRules, ruleSets: sets, fallbackProxyTag: nodes.first?.tag ?? "direct"
+            customRules: customRulesOverride ?? customRules, ruleSets: sets, fallbackProxyTag: nodes.first?.tag ?? "direct"
         )
         pendingRuleProjection = (subscriptionID, projection.routeRules)
         return projection.config
