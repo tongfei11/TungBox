@@ -45,6 +45,7 @@ final class Store: @unchecked Sendable {
     let tunRequestHeartbeatURL: URL
     let logURL: URL
     let appLogURL: URL
+    let lanDevicesURL: URL
 
     init(baseURL overrideURL: URL? = nil) {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -63,6 +64,7 @@ final class Store: @unchecked Sendable {
         tunRequestHeartbeatURL = baseURL.appendingPathComponent("tun-request-heartbeat")
         logURL = baseURL.appendingPathComponent("sing-box.log")
         appLogURL = baseURL.appendingPathComponent("app.log")
+        lanDevicesURL = baseURL.appendingPathComponent("lan-devices.json")
         try? FileManager.default.createDirectory(at: baseURL, withIntermediateDirectories: true)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseURL.path)
         try? FileManager.default.createDirectory(at: ruleSetsURL, withIntermediateDirectories: true)
@@ -237,6 +239,16 @@ final class Store: @unchecked Sendable {
     func saveSubscriptions(_ subscriptions: [Subscription]) {
         guard let data = try? JSONEncoder.pretty.encode(subscriptions) else { return }
         try? data.write(to: subscriptionsURL, options: .atomic)
+    }
+
+    func loadLANDevices() -> [LANDeviceRecord] {
+        guard let data = try? Data(contentsOf: lanDevicesURL) else { return [] }
+        return (try? JSONDecoder().decode([LANDeviceRecord].self, from: data)) ?? []
+    }
+
+    func saveLANDevices(_ devices: [LANDeviceRecord]) {
+        guard let data = try? JSONEncoder.pretty.encode(devices) else { return }
+        try? data.write(to: lanDevicesURL, options: .atomic)
     }
 
     func loadCustomRules() -> [CustomRule] {

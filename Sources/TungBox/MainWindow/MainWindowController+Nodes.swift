@@ -106,7 +106,7 @@ extension MainWindowController {
 
     func refreshNodeGroupsView() {
         refreshTrayMenuContents()
-        guard loadedTabIndices.contains(1) else {
+        guard loadedTabIndices.contains(ConsolePage.nodes.rawValue) else {
             nodeGroupsViewNeedsRefresh = true
             return
         }
@@ -544,7 +544,7 @@ extension MainWindowController {
 
     func refreshNodeDelayTiles() {
         refreshTrayMenuContents()
-        guard loadedTabIndices.contains(1) else {
+        guard loadedTabIndices.contains(ConsolePage.nodes.rawValue) else {
             nodeGroupsViewNeedsRefresh = true
             return
         }

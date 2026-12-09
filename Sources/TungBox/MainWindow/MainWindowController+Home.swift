@@ -1371,13 +1371,16 @@ extension MainWindowController {
         }
 
         refreshConnectionsTable()
+        if isLANPageSelected() {
+            refreshLANPage()
+        }
         if isLogsPageSelected() {
             refreshLogDisplay()
         }
-        if (pages?.selectedTabViewItem?.identifier as? String) == "rules" {
+        if (pages?.selectedTabViewItem?.identifier as? String) == ConsolePage.rules.identifier {
             refreshRuleRowsFromCachesInBackground()
         }
-        if loadedTabIndices.contains(1), nodeGroupsViewNeedsRefresh {
+        if loadedTabIndices.contains(ConsolePage.nodes.rawValue), nodeGroupsViewNeedsRefresh {
             refreshNodeGroupsView()
         }
     }

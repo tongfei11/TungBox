@@ -1,0 +1,138 @@
+import Darwin
+import Foundation
+
+struct LANInterfaceAddress: Equatable, Sendable {
+    let interface: String
+    let ip: String
+    let isPrimary: Bool
+}
+
+enum LANNetworkInfo {
+    /// Enumerates active non-loopback IPv4 addresses on physical interfaces (`en*`, `bridge*`),
+    /// ordering the default route interface first.
+    static func activeLANAddresses(primaryInterface: String? = TunServiceManager.defaultNetworkInterface()) -> [LANInterfaceAddress] {
+        var ifaddrPointer: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddrPointer) == 0, let first = ifaddrPointer else { return [] }
+        defer { freeifaddrs(ifaddrPointer) }
+
+        var results: [LANInterfaceAddress] = []
+        var seen = Set<String>()
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = cursor {
+            defer { cursor = current.pointee.ifa_next }
+            let flags = Int32(current.pointee.ifa_flags)
+            let isUp = (flags & IFF_UP) != 0 && (flags & IFF_RUNNING) != 0
+            let isLoopback = (flags & IFF_LOOPBACK) != 0
+            guard isUp, !isLoopback,
+                  let addr = current.pointee.ifa_addr,
+                  addr.pointee.sa_family == UInt8(AF_INET) else { continue }
+
+            let name = String(cString: current.pointee.ifa_name)
+            guard name.hasPrefix("en") || name.hasPrefix("bridge") else { continue }
+
+            var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let status = getnameinfo(
+                addr,
+                socklen_t(addr.pointee.sa_len),
+                &hostBuffer,
+                socklen_t(hostBuffer.count),
+                nil,
+                0,
+                NI_NUMERICHOST
+            )
+            guard status == 0 else { continue }
+            let ip = decodeNullTerminatedUTF8(hostBuffer)
+            guard !ip.isEmpty, !ip.hasPrefix("169.254."), seen.insert("\(name):\(ip)").inserted else { continue }
+            results.append(LANInterfaceAddress(
+                interface: name,
+                ip: ip,
+                isPrimary: primaryInterface == name
+            ))
+        }
+
+        return results.sorted { lhs, rhs in
+            if lhs.isPrimary != rhs.isPrimary { return lhs.isPrimary }
+            if lhs.interface != rhs.interface { return lhs.interface < rhs.interface }
+            return lhs.ip < rhs.ip
+        }
+    }
+
+    /// Returns all IPv4/IPv6 addresses assigned to the local host for self-traffic filtering.
+    static func allLocalIPAddresses() -> Set<String> {
+        var ips: Set<String> = ["127.0.0.1", "::1"]
+        var ifaddrPointer: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddrPointer) == 0, let first = ifaddrPointer else { return ips }
+        defer { freeifaddrs(ifaddrPointer) }
+
+        var cursor: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = cursor {
+            defer { cursor = current.pointee.ifa_next }
+            guard let addr = current.pointee.ifa_addr else { continue }
+            let family = addr.pointee.sa_family
+            guard family == UInt8(AF_INET) || family == UInt8(AF_INET6) else { continue }
+
+            var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            let status = getnameinfo(
+                addr,
+                socklen_t(addr.pointee.sa_len),
+                &hostBuffer,
+                socklen_t(hostBuffer.count),
+                nil,
+                0,
+                NI_NUMERICHOST
+            )
+            guard status == 0 else { continue }
+            let raw = decodeNullTerminatedUTF8(hostBuffer)
+            let stripped = raw.split(separator: "%").first.map(String.init) ?? raw
+            if !stripped.isEmpty { ips.insert(stripped) }
+        }
+        return ips
+    }
+
+    /// Reads the macOS ARP table (`arp -an`) into an `ip -> mac` dictionary.
+    static func readARPTable() -> [String: String] {
+        let output = TunServiceManager.runProcessAndGetOutput("/usr/sbin/arp", args: ["-an"], timeout: 2.0)
+        return parseARPTable(output)
+    }
+
+    /// Parses lines like `? (192.168.1.55) at aa:bb:cc:dd:ee:ff on en0 ifscope [ethernet]`.
+    static func parseARPTable(_ output: String) -> [String: String] {
+        var table: [String: String] = [:]
+        for line in output.components(separatedBy: .newlines) {
+            guard let open = line.firstIndex(of: "("),
+                  let close = line.firstIndex(of: ")"),
+                  open < close else { continue }
+            let ip = String(line[line.index(after: open)..<close])
+            guard !ip.isEmpty else { continue }
+
+            let remainder = line[line.index(after: close)...]
+            guard let atRange = remainder.range(of: " at ") else { continue }
+            let afterAt = remainder[atRange.upperBound...]
+            guard let macToken = afterAt.split(separator: " ").first.map(String.init) else { continue }
+            let normalized = normalizeMAC(macToken)
+            guard !normalized.isEmpty else { continue }
+            table[ip] = normalized
+        }
+        return table
+    }
+
+    static func normalizeMAC(_ raw: String) -> String {
+        let lowered = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard lowered != "(incomplete)", lowered != "ff:ff:ff:ff:ff:ff" else { return "" }
+        let parts = lowered.split(separator: ":")
+        guard parts.count == 6 else { return "" }
+        var normalizedParts: [String] = []
+        for part in parts {
+            guard part.count == 1 || part.count == 2,
+                  part.allSatisfy({ $0.isHexDigit }) else { return "" }
+            normalizedParts.append(part.count == 1 ? "0\(part)" : String(part))
+        }
+        return normalizedParts.joined(separator: ":")
+    }
+
+    private static func decodeNullTerminatedUTF8(_ buffer: [CChar]) -> String {
+        let end = buffer.firstIndex(of: 0) ?? buffer.count
+        let bytes = buffer[..<end].map { UInt8(bitPattern: $0) }
+        return String(decoding: bytes, as: UTF8.self)
+    }
+}

@@ -99,6 +99,9 @@ extension MainWindowController {
                 // in-memory intent is off so late callbacks cannot restore TUN.
                 isTunEnabled = false
                 isSystemProxyEnabled = false
+                lanSharingMode = .off
+                lanDeviceTracker.resetTransientState()
+                persistLANDevices(force: true)
             },
             disableTun: { try TunServiceManager.disable(store: storeCopy) },
             waitForTunStop: { timeout in
@@ -173,8 +176,18 @@ extension MainWindowController {
                 }
             },
             startUserProxy: { [self] url in
+                let lanSettings = LANSharingConfig.snapshot()
+                let lanPort: Int? = input.lanProxyEnabled ? lanSettings.proxyPort : nil
                 try await coordinator.performBlocking(for: request) {
-                    try self.startNormalProxyBlocking(runner: runnerRef, config: url, port: input.mixedProxyPort, reason: input.reason, log: log)
+                    try self.startNormalProxyBlocking(
+                        runner: runnerRef,
+                        config: url,
+                        port: input.mixedProxyPort,
+                        lanProxyPort: lanPort,
+                        lanSettings: lanSettings,
+                        reason: input.reason,
+                        log: log
+                    )
                 }
             },
             verifyUserAPI: { try await ClashAPI.verifyAuthentication(port: 9090) },
@@ -190,7 +203,13 @@ extension MainWindowController {
             restoreSelectors: { [self] in
                 await self.reconcileSelectorSelectionsToConfigAsync(profileID: profileID)
             },
-            currentSwitches: { [self] in .init(systemProxyEnabled: isSystemProxyEnabled, tunEnabled: isTunEnabled) }
+            currentSwitches: { [self] in
+                .init(
+                    systemProxyEnabled: isSystemProxyEnabled,
+                    tunEnabled: isTunEnabled,
+                    lanProxyEnabled: isLANProxyEnabled
+                )
+            }
         )
     }
 
@@ -216,7 +235,12 @@ extension MainWindowController {
         case .userProxyFailed:
             isSystemProxyEnabled = false
             UserDefaults.standard.set(false, forKey: "systemProxyEnabled")
+            if lanSharingMode == .proxy {
+                lanSharingMode = .off
+                LANSharingConfig.mode = .off
+            }
             systemProxyTransition = .none
+            refreshLANPageIfVisible()
         case .reportStartupError(let error):
             syncProxyPreferenceControls()
             reportRuntimeFailure(error, operation: .systemProxyStart)
@@ -234,7 +258,7 @@ extension MainWindowController {
             refreshStatus()
             scheduleConnectionsRefreshAfterStart()
             refreshExternalIP(force: false)
-            if isSystemProxyEnabled || isTunEnabled {
+            if isSystemProxyEnabled || isTunEnabled || isLANProxyEnabled {
                 applyRuntimeMode(selectedMode().value, refreshNodeDelays: modeChangeNeedsDelayRefresh, onlyIfNeeded: true)
             }
             if refreshNodeDelays { testAllNodesClicked() }
@@ -279,14 +303,19 @@ extension MainWindowController {
         // blocking work off the main thread — so the console window / tray icon are
         // already painted and the (slow) TUN bring-up happens in the background.
         isSystemProxyEnabled = UserDefaults.standard.bool(forKey: "systemProxyEnabled")
-        if isSystemProxyEnabled || isTunEnabled {
+        let persistedLANMode = LANSharingConfig.mode
+        lanSharingMode = (persistedLANMode == .proxy) ? .proxy : .off
+        if persistedLANMode == .gateway {
+            LANSharingConfig.mode = .off
+        }
+        if isSystemProxyEnabled || isTunEnabled || isLANProxyEnabled {
             // Show the "启动中" state + spinner up front so the home cards reflect the
             // pending bring-up immediately rather than flashing "未连接" first.
             beginFeatureTransition(
                 systemProxy: isSystemProxyEnabled ? .starting : FeatureTransition.none,
                 tun: isTunEnabled ? .starting : FeatureTransition.none
             )
-            appendLog("[启动] 恢复状态：系统代理=\(isSystemProxyEnabled ? "开" : "关")，TUN=\(isTunEnabled ? "开" : "关")\n")
+            appendLog("[启动] 恢复状态：系统代理=\(isSystemProxyEnabled ? "开" : "关")，TUN=\(isTunEnabled ? "开" : "关")，局域网代理=\(isLANProxyEnabled ? "开" : "关")\n")
         } else {
             appendLog("[启动] 本次启动不自动开启代理。\n")
         }
@@ -295,7 +324,7 @@ extension MainWindowController {
         // Defer convergence by one run-loop cycle so the window/tray paint first.
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.reconcileRuntime(reason: "启动", refreshNodeDelays: self.isSystemProxyEnabled || self.isTunEnabled)
+            self.reconcileRuntime(reason: "启动", refreshNodeDelays: self.isSystemProxyEnabled || self.isTunEnabled || self.isLANProxyEnabled)
         }
     }
     // The "代理服务" entry now means "turn the system proxy on". The runtime is
@@ -328,14 +357,20 @@ extension MainWindowController {
     func reconcileRuntime(reason: String, forceRestart: Bool = false, refreshNodeDelays: Bool = true) {
         guard !runtimeCoordinator.state.isTerminating else { return }
         let request = runtimeCoordinator.begin(.init(
-            systemProxyEnabled: isSystemProxyEnabled, tunEnabled: isTunEnabled,
-            mixedProxyPort: getMixedProxyPort(), reason: reason, forceRestart: forceRestart,
+            systemProxyEnabled: isSystemProxyEnabled,
+            tunEnabled: isTunEnabled,
+            lanProxyEnabled: isLANProxyEnabled,
+            mixedProxyPort: getMixedProxyPort(),
+            reason: reason,
+            forceRestart: forceRestart,
             refreshNodeDelays: refreshNodeDelays
         ))
         modeChangeTask?.cancel()
         modeChangeNeedsDelayRefresh = false
         nodeDelayTestID = UUID()
         let wantSystemProxy = request.input.systemProxyEnabled
+        let wantLANProxy = request.input.lanProxyEnabled
+        let wantUserProxy = wantSystemProxy || wantLANProxy
         let wantTun = request.input.tunEnabled
         let tunNeedsReconcile = wantTun && !TunServiceManager.hasEnableRequest(store: store)
 
@@ -344,7 +379,7 @@ extension MainWindowController {
         // never rebuilds subscription/rules views or reconfigures a live TUN.
         var userProxyURL: URL? = nil
         var userConfigText: String? = nil
-        let needsUserProxyStart = wantSystemProxy && (!runner.isRunning || request.input.forceRestart)
+        let needsUserProxyStart = wantUserProxy && (!runner.isRunning || request.input.forceRestart)
         let transitionStarted = Date()
         if needsUserProxyStart || tunNeedsReconcile {
             guard ensureCoreAvailableForStart() else { markProxyStartupFailed(); return }
@@ -450,15 +485,27 @@ extension MainWindowController {
     /// block until BOTH are actually free before binding, otherwise sing-box FATALs
     /// with "address already in use" and 7890 never comes up. `nonisolated` so it can
     /// run inside the serial runtime queue.
-    nonisolated func startNormalProxyBlocking(runner: Runner, config: URL, port: Int, reason: String, log: @Sendable (String) -> Void) throws {
+    nonisolated func startNormalProxyBlocking(
+        runner: Runner,
+        config: URL,
+        port: Int,
+        lanProxyPort: Int? = nil,
+        lanSettings: LANSharingConfig.Settings = LANSharingConfig.snapshot(),
+        reason: String,
+        log: @Sendable (String) -> Void
+    ) throws {
         log("[TungBox] 正在检查普通代理配置...\n")
-        _ = try runner.check(config: config)
+        _ = try runner.check(config: config, lanSettings: lanSettings)
         let interface = TunServiceManager.defaultNetworkInterface()
         let supportsIPv6 = TunServiceManager.supportsIPv6Egress(on: interface)
         if supportsIPv6 == false {
             log("[TungBox] 本机无可用 IPv6 出口，普通代理的本地 DNS 与默认节点解析临时仅使用 IPv4；保留显式 IPv6-only 设置\n")
         }
         let clashPort = 9090
+        var requiredPorts = [port, clashPort]
+        if let lanProxyPort, !requiredPorts.contains(lanProxyPort) {
+            requiredPorts.append(lanProxyPort)
+        }
         // Clear our own strays, then give the ports a SHORT chance to free. We do NOT
         // hard-fail on the bind probe anymore — sing-box binds with SO_REUSEADDR and
         // is the real authority on whether the port is usable; the probe was vetoing
@@ -468,27 +515,38 @@ extension MainWindowController {
         // Proactively SIGKILL any sing-box still holding 7890/9090 in ANY state
         // (e.g. bound-but-not-listening after a FATAL/mid-exit — the real cause of
         // the EADDRINUSE we kept hitting). Then a short settle wait.
-        runtimePortProbe.killSingBoxHoldersOfPorts([port, clashPort])
-        if !runtimePortProbe.waitForLocalTCPPortsFree([port, clashPort], timeout: 3.0) {
+        runtimePortProbe.killSingBoxHoldersOfPorts(requiredPorts)
+        if !runtimePortProbe.waitForLocalTCPPortsFree(requiredPorts, timeout: 3.0) {
             runner.reapStrayUserProcesses()
-            runtimePortProbe.killSingBoxHoldersOfPorts([port, clashPort])
-            _ = runtimePortProbe.waitForLocalTCPPortsFree([port, clashPort], timeout: 2.0)
-            log("[TungBox] 端口探测：\(runtimePortProbe.portHoldersDescription([port, clashPort]))\n")
+            runtimePortProbe.killSingBoxHoldersOfPorts(requiredPorts)
+            _ = runtimePortProbe.waitForLocalTCPPortsFree(requiredPorts, timeout: 2.0)
+            log("[TungBox] 端口探测：\(runtimePortProbe.portHoldersDescription(requiredPorts))\n")
         }
-        try runner.start(config: config, elevated: false, supportsIPv6Egress: supportsIPv6)
-        if runtimePortProbe.waitForLocalTCPPort(port, timeout: 6.0) {
-            log("[TungBox] \(reason)完成，本地代理端口 \(port) 已监听\n")
+        try runner.start(config: config, elevated: false, supportsIPv6Egress: supportsIPv6, lanSettings: lanSettings)
+        let waitForExpectedPorts: () -> Bool = {
+            guard self.runtimePortProbe.waitForLocalTCPPort(port, timeout: 6.0) else { return false }
+            if let lanProxyPort {
+                return self.runtimePortProbe.waitForLocalTCPPort(lanProxyPort, timeout: 4.0)
+            }
+            return true
+        }
+        if waitForExpectedPorts() {
+            if let lanProxyPort {
+                log("[TungBox] \(reason)完成，本地代理端口 \(port) 与局域网代理端口 \(lanProxyPort) 已监听\n")
+            } else {
+                log("[TungBox] \(reason)完成，本地代理端口 \(port) 已监听\n")
+            }
             return
         }
-        log("[TungBox] 端口 \(port) 未在首次启动内监听，重试一次...\n")
+        log("[TungBox] 端口未在首次启动内监听，重试一次...\n")
         runner.stop()
         runner.reapStrayUserProcesses()
-        runtimePortProbe.killSingBoxHoldersOfPorts([port, clashPort])
-        _ = runtimePortProbe.waitForLocalTCPPortsFree([port, clashPort], timeout: 3.0)
-        try runner.start(config: config, elevated: false, supportsIPv6Egress: supportsIPv6)
-        guard runtimePortProbe.waitForLocalTCPPort(port, timeout: 6.0) else {
+        runtimePortProbe.killSingBoxHoldersOfPorts(requiredPorts)
+        _ = runtimePortProbe.waitForLocalTCPPortsFree(requiredPorts, timeout: 3.0)
+        try runner.start(config: config, elevated: false, supportsIPv6Egress: supportsIPv6, lanSettings: lanSettings)
+        guard waitForExpectedPorts() else {
             runner.stop()
-            throw NSError.user("普通代理启动失败：本地端口 \(port) 未开始监听。请查看日志中的 sing-box 退出原因。端口探测：\(runtimePortProbe.portHoldersDescription([port, clashPort]))")
+            throw NSError.user("普通代理启动失败：代理端口未开始监听。请查看日志中的 sing-box 退出原因。端口探测：\(runtimePortProbe.portHoldersDescription(requiredPorts))")
         }
         log("[TungBox] \(reason)完成（重试后），本地代理端口 \(port) 已监听\n")
     }

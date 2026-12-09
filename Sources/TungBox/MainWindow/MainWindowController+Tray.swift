@@ -36,8 +36,8 @@ struct TrayStatusPresentation: Equatable {
 }
 
 enum TrayPresentationState {
-    static func isActive(systemProxyEnabled: Bool, tunEnabled: Bool) -> Bool {
-        systemProxyEnabled || tunEnabled
+    static func isActive(systemProxyEnabled: Bool, tunEnabled: Bool, lanProxyEnabled: Bool = false) -> Bool {
+        systemProxyEnabled || tunEnabled || lanProxyEnabled
     }
 
     static func formatSpeed(_ bytes: Int) -> String {
@@ -70,7 +70,8 @@ extension MainWindowController {
     private var isTrayPresentationActive: Bool {
         TrayPresentationState.isActive(
             systemProxyEnabled: isSystemProxyEnabled,
-            tunEnabled: isTunEnabled
+            tunEnabled: isTunEnabled,
+            lanProxyEnabled: isLANProxyEnabled
         )
     }
     
@@ -107,6 +108,12 @@ extension MainWindowController {
         tunItem.target = self
         tunItem.state = isTunEnabled ? .on : .off
         menu.addItem(tunItem)
+
+        let lanPort = LANSharingConfig.proxyPort
+        let lanItem = NSMenuItem(title: "局域网代理 (\(lanPort))", action: #selector(toggleLANProxyFromTray), keyEquivalent: "")
+        lanItem.target = self
+        lanItem.state = isLANProxyEnabled ? .on : .off
+        menu.addItem(lanItem)
 
         menu.addItem(.separator())
 
@@ -367,6 +374,10 @@ extension MainWindowController {
 
     @objc func toggleTunFromTray() {
         setCaptureMode(tunEnabled: !isTunEnabled, source: "托盘")
+    }
+
+    @objc func toggleLANProxyFromTray() {
+        setLANSharingMode(isLANProxyEnabled ? .off : .proxy, source: "托盘")
     }
 
     @objc func showConsoleFromTray() {

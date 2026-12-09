@@ -182,6 +182,29 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var isSystemProxyDefaultEnabled = UserDefaults.standard.object(forKey: "systemProxyDefaultEnabled") as? Bool ?? false
     var isSystemProxyEnabled = false
     var isTunEnabled = UserDefaults.standard.object(forKey: "tunEnabled") as? Bool ?? false
+    var lanSharingMode: LANSharingMode = .off
+    var isLANProxyEnabled: Bool { lanSharingMode == .proxy }
+    var lanDeviceTracker = LANDeviceTracker()
+    var lanSelectedItem: LANPageSelection = .proxy
+    var lanAddresses: [LANInterfaceAddress] = []
+    var lanSelectedIP: String?
+    var lanARPTable: [String: String] = [:]
+    var lastLANARPProbeTime: TimeInterval = 0
+    var lastLANDevicesPersistTime: TimeInterval = 0
+    var isProbingLANNetwork = false
+    weak var lanMasterListStack: NSStackView?
+    weak var lanDetailContainer: NSView?
+    weak var lanProxySwitch: MD3Switch?
+    weak var lanProxyStatusChip: MD3StatusChip?
+    weak var lanPortField: MD3TextField?
+    weak var lanAuthCheckbox: MD3Checkbox?
+    weak var lanAuthUsernameField: MD3TextField?
+    weak var lanAuthPasswordField: MD3TextField?
+    weak var lanIPPopup: MD3PopUpButton?
+    weak var lanProxyAddressLabel: NSTextField?
+    weak var lanShellCommandLabel: NSTextField?
+    weak var lanPasswordVisibilityButton: MD3Button?
+    var isLANPasswordVisible = false
     var isProxyServiceTransitioning: Bool { runtimeCoordinator.state.isTransitioning }
     /// Per-feature transition direction — drives the "启动中 / 关闭中" status chip and
     /// the loading spinner next to each switch while a runtime change is in flight.
@@ -371,6 +394,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         profiles = store.loadProfiles()
         subscriptions = store.loadSubscriptions()
         customRules = store.loadCustomRules()
+        lanDeviceTracker = LANDeviceTracker(records: store.loadLANDevices())
         runner.onOutput = { [weak self] text in
             self?.appendCoreLog(text)
             self?.scheduleStatusRefreshFromOutput()
@@ -389,7 +413,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             let activeIndex = savedActiveID.flatMap { id in subscriptions.firstIndex { $0.id == id } }
             let targetIndex = activeIndex ?? (subscriptions.indices.contains(savedIndex) ? savedIndex : 0)
             selectedSubscriptionIndex = targetIndex
-            if loadedTabIndices.contains(3) {
+            if loadedTabIndices.contains(ConsolePage.subscriptions.rawValue) {
                 subscriptionTable.reloadData()
             }
 
@@ -553,6 +577,18 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         customRuleDescLabel = nil
         customRuleAppPickerButton = nil
         customRuleValueStack = nil
+        lanMasterListStack = nil
+        lanDetailContainer = nil
+        lanProxySwitch = nil
+        lanProxyStatusChip = nil
+        lanPortField = nil
+        lanAuthCheckbox = nil
+        lanAuthUsernameField = nil
+        lanAuthPasswordField = nil
+        lanIPPopup = nil
+        lanProxyAddressLabel = nil
+        lanShellCommandLabel = nil
+        lanPasswordVisibilityButton = nil
         nodeTileActions.removeAll()
         groupTestActions.removeAll()
         nextNodeTileTag = 1
@@ -703,23 +739,14 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         nav.alignment = .leading
         nav.translatesAutoresizingMaskIntoConstraints = false
 
-        let items = [
-            ("首页", "house"),
-            ("节点", "network"),
-            ("规则", "point.3.connected.trianglepath.dotted"),
-            ("订阅", "link"),
-            ("连接", "arrow.left.arrow.right"),
-            ("日志", "terminal"),
-            ("设置", "gearshape")
-        ]
-        navButtons = items.enumerated().map { index, item in
+        navButtons = ConsolePage.allCases.map { page in
             let button = MD3SidebarItem()
-            button.title = item.0
-            button.iconName = item.1
-            button.tag = index
+            button.title = page.sidebarTitle
+            button.iconName = page.iconName
+            button.tag = page.rawValue
             button.target = self
             button.action = #selector(navClicked(_:))
-            button.isSelected = (index == 0)
+            button.isSelected = (page == .home)
             button.translatesAutoresizingMaskIntoConstraints = false
             button.heightAnchor.constraint(equalToConstant: 36).isActive = true
             return button
@@ -766,35 +793,34 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         }
 
         pages.tabViewType = .noTabsNoBorder
-        loadedTabIndices = [0]
+        loadedTabIndices = [ConsolePage.home.rawValue]
 
-        let dashboardItem = NSTabViewItem(identifier: "dashboard")
-        dashboardItem.label = "仪表盘"
+        let dashboardItem = NSTabViewItem(identifier: ConsolePage.home.identifier)
+        dashboardItem.label = ConsolePage.home.tabLabel
         dashboardItem.view = makeHomeView()
         pages.addTabViewItem(dashboardItem)
 
-        pages.addDeferredTabViewItem(identifier: "nodes", label: "节点")
-        pages.addDeferredTabViewItem(identifier: "rules", label: "规则")
-        pages.addDeferredTabViewItem(identifier: "subscriptions", label: "订阅")
-        pages.addDeferredTabViewItem(identifier: "connections", label: "连接")
-        pages.addDeferredTabViewItem(identifier: "logs", label: "日志")
-        pages.addDeferredTabViewItem(identifier: "settings", label: "设置")
+        for page in ConsolePage.allCases where page != .home {
+            pages.addDeferredTabViewItem(identifier: page.identifier, label: page.tabLabel)
+        }
 
         split.installPages(pages)
     }
 
     func ensureTabLoaded(at index: Int) {
-        guard let pages, isConsoleWindowLoaded, !loadedTabIndices.contains(index) else { return }
+        guard let pages, isConsoleWindowLoaded, !loadedTabIndices.contains(index),
+              let targetPage = ConsolePage(rawValue: index) else { return }
         loadedTabIndices.insert(index)
         let page: NSView
-        switch index {
-        case 1: page = makeNodesView()
-        case 2: page = makeRulesView()
-        case 3: page = makeSubscriptionsView()
-        case 4: page = makeConnectionsView()
-        case 5: page = makeLogsView()
-        case 6: page = makeSettingsView()
-        default: return
+        switch targetPage {
+        case .home: return
+        case .nodes: page = makeNodesView()
+        case .rules: page = makeRulesView()
+        case .subscriptions: page = makeSubscriptionsView()
+        case .lan: page = makeLANView()
+        case .connections: page = makeConnectionsView()
+        case .logs: page = makeLogsView()
+        case .settings: page = makeSettingsView()
         }
         pages.installPage(page, at: index)
     }
@@ -833,17 +859,22 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         ])
     }
 
+    func selectPage(_ page: ConsolePage) {
+        selectPage(at: page.rawValue)
+    }
+
     func selectPage(at index: Int) {
-        guard let pages, index >= 0, index < pages.numberOfTabViewItems else { return }
+        guard let pages, index >= 0, index < pages.numberOfTabViewItems,
+              let targetPage = ConsolePage(rawValue: index) else { return }
         ensureTabLoaded(at: index)
         pages.selectTabViewItem(at: index)
         for button in navButtons {
             button.isSelected = (button.tag == index)
         }
-        if index == 1, nodeGroupsViewNeedsRefresh {
+        if targetPage == .nodes, nodeGroupsViewNeedsRefresh {
             refreshNodeGroupsView()
         }
-        if index == 2 {
+        if targetPage == .rules {
             refreshRuleRowsFromCachesInBackground()
             if !ruleSearchField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 filterRulesClicked()
@@ -851,10 +882,17 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         } else {
             releaseTransientRuleDisplayCaches()
         }
-        if index == 6 {
+        if targetPage == .lan {
+            refreshLANNetworkInfo(forceARP: true)
+            refreshLANPage()
+            if isProxyRuntimeRunning() {
+                refreshConnections(showErrors: false)
+            }
+        }
+        if targetPage == .settings {
             checkSingBoxInstall(showAlert: false)
         }
-        if index == 4 {
+        if targetPage == .connections {
             refreshConnectionsTable()
             startConnectionsRefreshTimer()
             refreshConnections(showErrors: false)
@@ -862,7 +900,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             stopConnectionsRefreshTimer()
             releaseTransientConnectionsDisplay()
         }
-        if index == 5 {
+        if targetPage == .logs {
             refreshLogDisplay()
         } else {
             releaseTransientLogDisplay()
@@ -872,26 +910,33 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     }
 
     func updateBackgroundAnimationState() {
-        let isHomePage = (pages?.selectedTabViewItem?.identifier as? String) == "dashboard"
+        let isHomePage = (pages?.selectedTabViewItem?.identifier as? String) == ConsolePage.home.identifier
         equalizerBarsView.isAnimationEnabled = isHomePage
             && isConsoleWindowVisible
             && !runtimeCoordinator.state.isTerminating && isProxyRuntimeRunning()
     }
 
-    func isConnectionsPageSelected() -> Bool {
+    func isPageSelected(_ page: ConsolePage) -> Bool {
         guard let pages, let item = pages.selectedTabViewItem else { return false }
-        return pages.indexOfTabViewItem(item) == 4
+        return pages.indexOfTabViewItem(item) == page.rawValue
+    }
+
+    func isLANPageSelected() -> Bool {
+        isPageSelected(.lan)
+    }
+
+    func isConnectionsPageSelected() -> Bool {
+        isPageSelected(.connections)
     }
 
     func isLogsPageSelected() -> Bool {
-        guard let pages, let item = pages.selectedTabViewItem else { return false }
-        return pages.indexOfTabViewItem(item) == 5
+        isPageSelected(.logs)
     }
 
     func refreshSubscriptionBadge() {
-        // Index 3 = 订阅 in the sidebar nav
-        if navButtons.indices.contains(3) {
-            navButtons[3].hasBadge = subscriptions.isEmpty
+        let index = ConsolePage.subscriptions.rawValue
+        if navButtons.indices.contains(index) {
+            navButtons[index].hasBadge = subscriptions.isEmpty
         }
         refreshSubscriptionEmptyState()
     }
@@ -921,6 +966,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         syncProxyPreferenceControls()
         refreshTrayIcon()
         refreshHomeFeatureStatus()
+        refreshLANPageIfVisible()
 
         if isActiveOrRequested {
             let activeNodeInfo = resolveActiveOutbound(proxiesObj: lastProxiesObj)

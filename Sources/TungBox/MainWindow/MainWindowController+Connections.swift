@@ -251,6 +251,8 @@ extension MainWindowController {
         connectionRefreshTime = .distantPast
         lastRunningSpeedSampleTime = .distantPast
         lastActiveConnectionCount = 0
+        lanDeviceTracker.resetTransientState()
+        refreshLANPageIfVisible()
         if isConsoleWindowVisible && isConnectionsPageSelected() {
             refreshConnectionsTable()
         } else {
@@ -262,7 +264,7 @@ extension MainWindowController {
     func releaseTransientConnectionsDisplay() {
         guard !displayedConnections.isEmpty else { return }
         displayedConnections.removeAll()
-        if loadedTabIndices.contains(4) {
+        if loadedTabIndices.contains(ConsolePage.connections.rawValue) {
             connectionsTable.reloadData()
         }
     }
@@ -349,6 +351,7 @@ extension MainWindowController {
         // rewind the baseline and count the same bytes again on the next poll.
         guard snapshot.sampledAt > lastTrafficSnapshotTime else { return }
         lastTrafficSnapshotTime = snapshot.sampledAt
+        updateLANDevices(from: snapshot)
         let totals = snapshot.totals
         let destinations = trafficDestinationTracker.record(
             connectionsByPort: snapshot.connectionsByPort, totals: totals, previousTotals: prevTrafficTotals,

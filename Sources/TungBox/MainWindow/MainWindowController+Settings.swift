@@ -458,7 +458,7 @@ extension MainWindowController {
     }
 
     @objc func showLogsFromHomeClicked() {
-        selectPage(at: 5)
+        selectPage(.logs)
     }
 
     @objc func newClicked() {

@@ -7,6 +7,7 @@ final class RuntimeCoordinator {
     struct Input: Equatable, Sendable {
         let systemProxyEnabled: Bool
         let tunEnabled: Bool
+        var lanProxyEnabled: Bool = false
         let mixedProxyPort: Int
         let reason: String
         let forceRestart: Bool
@@ -28,6 +29,7 @@ final class RuntimeCoordinator {
     struct Switches: Equatable, Sendable {
         let systemProxyEnabled: Bool
         let tunEnabled: Bool
+        var lanProxyEnabled: Bool = false
     }
 
     struct Services {
@@ -119,7 +121,7 @@ final class RuntimeCoordinator {
         let request = Request(generation: generation, input: input)
         state.request = request
         state.hasRequestedTun = state.hasRequestedTun || input.tunEnabled
-        state.hasRequestedProxy = state.hasRequestedProxy || input.systemProxyEnabled
+        state.hasRequestedProxy = state.hasRequestedProxy || input.systemProxyEnabled || input.lanProxyEnabled
         return request
     }
 
@@ -359,7 +361,8 @@ final class RuntimeCoordinator {
         }
         guard current() else { return }
 
-        if input.systemProxyEnabled {
+        let wantUserProxy = input.systemProxyEnabled || input.lanProxyEnabled
+        if wantUserProxy {
             do {
                 if input.forceRestart {
                     try await services.stopUserProxy()
@@ -372,12 +375,13 @@ final class RuntimeCoordinator {
                 guard current() else { return }
                 try await services.verifyUserAPI()
                 guard current() else { return }
-                try await services.applySystemProxy(true)
+                try await services.applySystemProxy(input.systemProxyEnabled)
                 guard current() else { return }
                 emit(.userProxyReady(input.mixedProxyPort))
             } catch {
                 guard current() else { return }
-                emit(.log("[TungBox] 系统代理启动失败（\(input.reason)）：\(error.localizedDescription)\n"))
+                let label = input.systemProxyEnabled ? "系统代理" : "局域网代理"
+                emit(.log("[TungBox] \(label)启动失败（\(input.reason)）：\(error.localizedDescription)\n"))
                 emit(.userProxyFailed)
                 try? await services.stopUserProxy()
                 guard current() else { return }
@@ -402,7 +406,10 @@ final class RuntimeCoordinator {
 
         let readyForTest = await NodeDelayTestPolicy.runtimeIsReady(tunStartup: tunStartup) {
             let switches = services.currentSwitches()
-            return current() && switches.systemProxyEnabled == input.systemProxyEnabled && switches.tunEnabled == input.tunEnabled
+            return current()
+                && switches.systemProxyEnabled == input.systemProxyEnabled
+                && switches.tunEnabled == input.tunEnabled
+                && switches.lanProxyEnabled == input.lanProxyEnabled
         }
         guard current() else { return }
         emit(.log("[性能] 运行状态切换完成（\(input.reason)）：\(Int(Date().timeIntervalSince(plan.startedAt) * 1000)) ms，UI 保持异步\n"))

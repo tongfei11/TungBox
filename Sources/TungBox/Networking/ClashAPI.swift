@@ -142,6 +142,7 @@ enum ClashAPI {
             let destinationHost = (metadata["host"] as? String) ?? (metadata["destinationIP"] as? String) ?? ""
             let destinationPort = metadata["destinationPort"].map { "\($0)" } ?? ""
             let sourceIP = (metadata["sourceIP"] as? String) ?? ""
+            let inboundTag = (metadata["inboundName"] as? String) ?? (metadata["inbound"] as? String) ?? ""
             return ConnectionInfo(
                 id: (item["id"] as? String) ?? UUID().uuidString,
                 network: (metadata["network"] as? String) ?? "",
@@ -151,7 +152,8 @@ enum ClashAPI {
                 rule: (item["rule"] as? String) ?? "",
                 outbound: chains.first ?? "",
                 upload: (item["upload"] as? Int) ?? 0,
-                download: (item["download"] as? Int) ?? 0
+                download: (item["download"] as? Int) ?? 0,
+                inboundTag: inboundTag
             )
         }
     }
