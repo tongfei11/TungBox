@@ -539,7 +539,7 @@ extension MainWindowController {
         ruleSetSearchGeneration += 1
         ruleSetSearchMatches.removeAll()
         loadRuleSetsForCurrentSubscription()
-        if loadedTabIndices.contains(2) {
+        if loadedTabIndices.contains(ConsolePage.rules.rawValue) {
             ruleRows = buildRuleRows(from: editor.string)
             cachedRuleSearchQuery = nil
             cachedFilteredRuleRows = nil
@@ -580,7 +580,7 @@ extension MainWindowController {
         cachedRuleSearchQuery = nil
         _ = RuleSetCacheRequests.forOwner(self).beginRows()
         ruleRows = buildRuleRows(from: editor.string)
-        if loadedTabIndices.contains(2) {
+        if loadedTabIndices.contains(ConsolePage.rules.rawValue) {
             rulesTable.reloadData()
         }
     }

@@ -122,6 +122,7 @@ struct ConnectionInfo: Equatable {
     var download: Int
     var uploadSpeed: Int = 0
     var downloadSpeed: Int = 0
+    var inboundTag: String = ""
 }
 
 struct CoreRelease {

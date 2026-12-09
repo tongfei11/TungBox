@@ -193,7 +193,7 @@ extension MainWindowController {
     }
 
     @objc func refreshLogDisplay() {
-        guard loadedTabIndices.contains(5), isLogsPageSelected(), isConsoleWindowVisible else { return }
+        guard loadedTabIndices.contains(ConsolePage.logs.rawValue), isLogsPageSelected(), isConsoleWindowVisible else { return }
         let lines = logBuffer.components(separatedBy: .newlines)
         let levels = enabledLogLevels()
         let allLevelsOn = levels.count >= 4
@@ -217,7 +217,7 @@ extension MainWindowController {
     }
 
     func releaseTransientLogDisplay() {
-        guard loadedTabIndices.contains(5) else { return }
+        guard loadedTabIndices.contains(ConsolePage.logs.rawValue) else { return }
         logs.setLogText("")
     }
 
@@ -232,7 +232,7 @@ extension MainWindowController {
         logBuffer = ""
         pendingCoreLog = ""
         logLineCount = 0
-        if loadedTabIndices.contains(5) {
+        if loadedTabIndices.contains(ConsolePage.logs.rawValue) {
             logs.setLogText("")
             attachedLogCountLabel?.stringValue = "显示 0 条"
         }
@@ -245,7 +245,7 @@ extension MainWindowController {
     }
 
     @objc func copyLogsClicked() {
-        let text = loadedTabIndices.contains(5) ? logs.copyableText : logBuffer
+        let text = loadedTabIndices.contains(ConsolePage.logs.rawValue) ? logs.copyableText : logBuffer
         guard !text.isEmpty else {
             showToast("日志为空", style: .warning)
             return

@@ -95,7 +95,9 @@ final class ConsoleLifecycleTests: XCTestCase {
             @MainActor
             func mountAllTabsAndSettings() {
                 controller.ensureConsoleWindowLoaded()
-                for index in 1...6 { controller.selectPage(at: index) }
+                for page in ConsolePage.allCases where page != .home {
+                    controller.selectPage(page)
+                }
                 for subpageIndex in 1..<SettingsPageNavigation.titles.count {
                     controller.showSettingsSubpage(at: subpageIndex)
                 }
@@ -126,7 +128,7 @@ final class ConsoleLifecycleTests: XCTestCase {
             XCTAssertEqual(controller.loadedTabIndices, [0])
 
             mountAllTabsAndSettings()
-            XCTAssertEqual(controller.loadedTabIndices, Set(0...6))
+            XCTAssertEqual(controller.loadedTabIndices, Set(ConsolePage.allCases.map(\.rawValue)))
             XCTAssertNotNil(controller.logsStorage)
             XCTAssertEqual(controller.settingsPages.count, SettingsPageNavigation.titles.count)
             XCTAssertFalse(controller.themeObservers.isEmpty)

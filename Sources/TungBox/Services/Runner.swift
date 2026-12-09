@@ -115,11 +115,11 @@ final class Runner: @unchecked Sendable {
         return .orderedSame
     }
 
-    func check(config: URL) throws -> String {
+    func check(config: URL, lanSettings: LANSharingConfig.Settings = LANSharingConfig.snapshot()) throws -> String {
         guard let binary = findSingBox() else {
             throw NSError.user("找不到 sing-box。请先安装：brew install sing-box")
         }
-        let actualConfig = try preprocessConfig(at: config)
+        let actualConfig = try preprocessConfig(at: config, lanSettings: lanSettings)
         defer { removeGeneratedRuntimeConfig(actualConfig, original: config) }
         let result = runAndWait(binary, ["check", "-c", actualConfig.path], timeoutSeconds: 15)
         if result.status != 0 {
@@ -139,7 +139,12 @@ final class Runner: @unchecked Sendable {
         return result.output.isEmpty ? "格式化完成" : result.output
     }
 
-    func start(config: URL, elevated: Bool = false, supportsIPv6Egress: Bool? = nil) throws {
+    func start(
+        config: URL,
+        elevated: Bool = false,
+        supportsIPv6Egress: Bool? = nil,
+        lanSettings: LANSharingConfig.Settings = LANSharingConfig.snapshot()
+    ) throws {
         if isRunning { return }
         guard let binary = findSingBox() else {
             throw NSError.user("找不到 sing-box。请先安装：brew install sing-box")
@@ -150,7 +155,12 @@ final class Runner: @unchecked Sendable {
             return
         }
 
-        let actualConfig = try preprocessConfig(at: config, allowTun: false, supportsIPv6Egress: supportsIPv6Egress)
+        let actualConfig = try preprocessConfig(
+            at: config,
+            allowTun: false,
+            supportsIPv6Egress: supportsIPv6Egress,
+            lanSettings: lanSettings
+        )
         let configData = try Data(contentsOf: actualConfig)
 
         if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 {
@@ -567,7 +577,12 @@ final class Runner: @unchecked Sendable {
         }
     }
 
-    private func preprocessConfig(at url: URL, allowTun: Bool = false, supportsIPv6Egress: Bool? = nil) throws -> URL {
+    private func preprocessConfig(
+        at url: URL,
+        allowTun: Bool = false,
+        supportsIPv6Egress: Bool? = nil,
+        lanSettings: LANSharingConfig.Settings = LANSharingConfig.snapshot()
+    ) throws -> URL {
         guard let data = try? Data(contentsOf: url),
               var json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return url
@@ -639,6 +654,11 @@ final class Runner: @unchecked Sendable {
             json["inbounds"] = inbounds
             changed = true
             convertedTun = true
+        }
+
+        if userMode {
+            json = lanSettings.applying(to: json)
+            changed = true
         }
 
         if !changed {

@@ -37,7 +37,7 @@ extension MainWindowController {
             UserDefaults.standard.removeObject(forKey: "activeSubscriptionID")
         }
         refreshActiveSubscriptionDescription()
-        if loadedTabIndices.contains(3) {
+        if loadedTabIndices.contains(ConsolePage.subscriptions.rawValue) {
             subscriptionTable.reloadData()
         }
         refreshNodesFromEditor()

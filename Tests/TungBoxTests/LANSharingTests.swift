@@ -1,0 +1,272 @@
+import Foundation
+import XCTest
+@testable import TungBox
+
+final class LANSharingTests: XCTestCase {
+
+    // MARK: - LANSharingConfig
+
+    func testLANProxyInboundInjectionIsIdempotentAndIsolatedFromLocalMixedIn() {
+        let baseConfig: [String: Any] = [
+            "inbounds": [
+                [
+                    "type": "mixed",
+                    "tag": "mixed-in",
+                    "listen": "127.0.0.1",
+                    "listen_port": 7890
+                ]
+            ]
+        ]
+
+        // Off mode keeps local listener intact and injects nothing.
+        let offResult = LANSharingConfig.Settings(mode: .off).applying(to: baseConfig)
+        let offInbounds = offResult["inbounds"] as? [[String: Any]] ?? []
+        XCTAssertEqual(offInbounds.count, 1)
+        XCTAssertEqual(offInbounds[0]["tag"] as? String, "mixed-in")
+        XCTAssertNil(offInbounds[0]["users"])
+
+        // Proxy mode without auth injects `lan-mixed-in` on 0.0.0.0:<port>.
+        let noAuthSettings = LANSharingConfig.Settings(
+            mode: .proxy,
+            proxyPort: 7891,
+            authEnabled: false,
+            authUsername: "alice",
+            authPassword: "secret"
+        )
+        let noAuthOnce = noAuthSettings.applying(to: baseConfig)
+        let noAuthTwice = noAuthSettings.applying(to: noAuthOnce)
+        let noAuthInbounds = noAuthTwice["inbounds"] as? [[String: Any]] ?? []
+        XCTAssertEqual(noAuthInbounds.count, 2)
+        let lanNoAuth = noAuthInbounds.first { ($0["tag"] as? String) == LANSharingConfig.lanProxyInboundTag }
+        XCTAssertEqual(lanNoAuth?["type"] as? String, "mixed")
+        XCTAssertEqual(lanNoAuth?["listen"] as? String, "0.0.0.0")
+        XCTAssertEqual(lanNoAuth?["listen_port"] as? Int, 7891)
+        XCTAssertNil(lanNoAuth?["users"])
+
+        // Proxy mode with auth adds `users` ONLY to `lan-mixed-in`, leaving `mixed-in` untouched.
+        let authSettings = LANSharingConfig.Settings(
+            mode: .proxy,
+            proxyPort: 7895,
+            authEnabled: true,
+            authUsername: "tungbox",
+            authPassword: "p@ssword!"
+        )
+        let authConfig = authSettings.applying(to: noAuthTwice)
+        let authInbounds = authConfig["inbounds"] as? [[String: Any]] ?? []
+        XCTAssertEqual(authInbounds.count, 2)
+        let localInbound = authInbounds.first { ($0["tag"] as? String) == "mixed-in" }
+        XCTAssertNil(localInbound?["users"])
+        let lanAuth = authInbounds.first { ($0["tag"] as? String) == LANSharingConfig.lanProxyInboundTag }
+        XCTAssertEqual(lanAuth?["listen_port"] as? Int, 7895)
+        let users = lanAuth?["users"] as? [[String: Any]] ?? []
+        XCTAssertEqual(users.count, 1)
+        XCTAssertEqual(users[0]["username"] as? String, "tungbox")
+        XCTAssertEqual(users[0]["password"] as? String, "p@ssword!")
+
+        // Turning off removes `lan-mixed-in`.
+        let cleaned = LANSharingConfig.Settings(mode: .off).applying(to: authConfig)
+        let cleanedInbounds = cleaned["inbounds"] as? [[String: Any]] ?? []
+        XCTAssertEqual(cleanedInbounds.count, 1)
+        XCTAssertEqual(cleanedInbounds[0]["tag"] as? String, "mixed-in")
+    }
+
+    func testLANProxyPortValidationAndPasswordFilePermissions() throws {
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(80, localMixedPort: 7890))
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(70000, localMixedPort: 7890))
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(7890, localMixedPort: 7890))
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(9090, localMixedPort: 7890))
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(TungBoxConfig.tunDaemonClashPort, localMixedPort: 7890))
+        XCTAssertNil(LANSharingConfig.validateProxyPort(7891, localMixedPort: 7890))
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("TungBox-LANPass-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let passURL = tempDir.appendingPathComponent("secrets/lan-proxy-password")
+
+        try LANSharingConfig.savePassword("s3cr3t", to: passURL)
+        XCTAssertEqual(LANSharingConfig.loadPassword(from: passURL), "s3cr3t")
+        let perms = (try FileManager.default.attributesOfItem(atPath: passURL.path)[.posixPermissions] as? NSNumber)?.intValue
+        XCTAssertEqual(perms, 0o600)
+
+        try LANSharingConfig.savePassword("", to: passURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: passURL.path))
+        XCTAssertEqual(LANSharingConfig.loadPassword(from: passURL), "")
+    }
+
+    func testShellExportCommandIncludesEncodedCredentialsOnlyWhenEnabled() {
+        let plain = LANSharingConfig.Settings(mode: .proxy, proxyPort: 7891, authEnabled: false)
+        XCTAssertEqual(
+            plain.shellExportCommand(host: "192.168.1.10"),
+            "export https_proxy=http://192.168.1.10:7891 http_proxy=http://192.168.1.10:7891 all_proxy=socks5://192.168.1.10:7891"
+        )
+
+        let authed = LANSharingConfig.Settings(
+            mode: .proxy,
+            proxyPort: 7892,
+            authEnabled: true,
+            authUsername: "user",
+            authPassword: "a b"
+        )
+        XCTAssertEqual(
+            authed.shellExportCommand(host: "192.168.1.10"),
+            "export https_proxy=http://user:a%20b@192.168.1.10:7892 http_proxy=http://user:a%20b@192.168.1.10:7892 all_proxy=socks5://user:a%20b@192.168.1.10:7892"
+        )
+    }
+
+    // MARK: - ARP Parsing & Device Tracking
+
+    func testParseARPTableNormalizesMACAndSkipsIncompleteAndBroadcast() {
+        let sample = """
+        ? (192.168.1.1) at 8:0:27:ab:c:1 on en0 ifscope [ethernet]
+        ? (192.168.1.25) at (incomplete) on en0 ifscope [ethernet]
+        ? (192.168.1.255) at ff:ff:ff:ff:ff:ff on en0 ifscope [ethernet]
+        ? (192.168.1.55) at AA:BB:CC:DD:EE:FF on en0 ifscope [ethernet]
+        """
+        let parsed = LANNetworkInfo.parseARPTable(sample)
+        XCTAssertEqual(parsed["192.168.1.1"], "08:00:27:ab:0c:01")
+        XCTAssertEqual(parsed["192.168.1.55"], "aa:bb:cc:dd:ee:ff")
+        XCTAssertNil(parsed["192.168.1.25"])
+        XCTAssertNil(parsed["192.168.1.255"])
+    }
+
+    func testLANDeviceTrackerAggregatesFiltersTransitionsAndClearsOffline() {
+        let tracker = LANDeviceTracker(onlineGraceInterval: 10)
+        let localIPs: Set<String> = ["127.0.0.1", "::1", "192.168.1.10"]
+        let arp = [
+            "192.168.1.55": "aa:bb:cc:dd:ee:ff",
+            "192.168.1.88": "11:22:33:44:55:66"
+        ]
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        let firstBatch: [Int: [ConnectionInfo]] = [
+            9090: [
+                ConnectionInfo(id: "local", network: "tcp", status: "成功", source: "127.0.0.1:51234", destination: "example.com:443", rule: "MATCH", outbound: "proxy", upload: 100, download: 200, inboundTag: "mixed-in"),
+                ConnectionInfo(id: "self-lan", network: "tcp", status: "成功", source: "192.168.1.10:51235", destination: "example.com:443", rule: "MATCH", outbound: "proxy", upload: 100, download: 200, inboundTag: "lan-mixed-in"),
+                ConnectionInfo(id: "fakeip", network: "tcp", status: "成功", source: "198.18.0.5", destination: "example.com:443", rule: "MATCH", outbound: "proxy", upload: 100, download: 200),
+                ConnectionInfo(id: "phone-1", network: "tcp", status: "成功", source: "192.168.1.55:49152", destination: "apple.com:443", rule: "MATCH", outbound: "proxy", upload: 1_000, download: 4_000, inboundTag: "lan-mixed-in"),
+                ConnectionInfo(id: "phone-2", network: "udp", status: "成功", source: "192.168.1.55:49153", destination: "youtube.com:443", rule: "MATCH", outbound: "proxy", upload: 500, download: 2_000, inboundTag: "lan-mixed-in")
+            ],
+            TungBoxConfig.tunDaemonClashPort: [
+                ConnectionInfo(id: "tv-1", network: "tcp", status: "成功", source: "192.168.1.88", destination: "netflix.com:443", rule: "MATCH", outbound: "proxy", upload: 300, download: 9_000)
+            ]
+        ]
+
+        XCTAssertTrue(tracker.update(connectionsByPort: firstBatch, localIPs: localIPs, arpTable: arp, now: t0))
+        let snap0 = tracker.snapshots(now: t0)
+        XCTAssertEqual(snap0.online.count, 2)
+        XCTAssertTrue(snap0.offline.isEmpty)
+        XCTAssertEqual(snap0.online[0].ip, "192.168.1.55")
+        XCTAssertEqual(snap0.online[0].activeConnections, 2)
+        XCTAssertEqual(snap0.online[0].accessType, .proxy)
+        XCTAssertEqual(snap0.online[0].mac, "aa:bb:cc:dd:ee:ff")
+        XCTAssertEqual(snap0.online[0].totalUpload, 1_500)
+        XCTAssertEqual(snap0.online[0].totalDownload, 6_000)
+
+        XCTAssertEqual(snap0.online[1].ip, "192.168.1.88")
+        XCTAssertEqual(snap0.online[1].accessType, .gateway)
+        XCTAssertEqual(snap0.online[1].mac, "11:22:33:44:55:66")
+
+        // Second poll 2 seconds later: phone-1 adds traffic, tv-1 disconnects.
+        let t1 = t0.addingTimeInterval(2)
+        let secondBatch: [Int: [ConnectionInfo]] = [
+            9090: [
+                ConnectionInfo(id: "phone-1", network: "tcp", status: "成功", source: "192.168.1.55:49152", destination: "apple.com:443", rule: "MATCH", outbound: "proxy", upload: 2_000, download: 8_000, inboundTag: "lan-mixed-in")
+            ]
+        ]
+        tracker.update(connectionsByPort: secondBatch, localIPs: localIPs, arpTable: arp, now: t1)
+        let phone = tracker.snapshot(forIP: "192.168.1.55", now: t1)
+        XCTAssertEqual(phone?.totalUpload, 2_500)
+        XCTAssertEqual(phone?.totalDownload, 10_000)
+        XCTAssertEqual(phone?.uploadSpeed, 500)
+        XCTAssertEqual(phone?.downloadSpeed, 2_000)
+
+        // Rename & icon update.
+        XCTAssertTrue(tracker.updateMetadata(ip: "192.168.1.55", customName: "我的 iPhone", icon: .iphone))
+        XCTAssertEqual(tracker.snapshot(forIP: "192.168.1.55", now: t1)?.displayName, "我的 iPhone")
+        XCTAssertEqual(tracker.snapshot(forIP: "192.168.1.55", now: t1)?.icon, .iphone)
+
+        // After grace interval passes, tv-1 becomes offline while phone stays online with active connection.
+        let t2 = t0.addingTimeInterval(25)
+        let snap2 = tracker.snapshots(now: t2)
+        XCTAssertEqual(snap2.online.map(\.ip), ["192.168.1.55"])
+        XCTAssertEqual(snap2.offline.map(\.ip), ["192.168.1.88"])
+
+        let cleared = tracker.clearOfflineDevices(now: t2)
+        XCTAssertEqual(cleared, 1)
+        XCTAssertEqual(tracker.allRecords.map(\.ip), ["192.168.1.55"])
+    }
+
+    // MARK: - RuntimeCoordinator LAN Proxy Integration
+
+    @MainActor
+    func testRuntimeCoordinatorRunsUserProxyForLANOnlyWithoutEnablingSystemProxy() async {
+        let coordinator = RuntimeCoordinator()
+        var running = false
+        var appliedSystemProxyStates: [Bool] = []
+        var stopAndClearCount = 0
+
+        let services = RuntimeCoordinator.Services(
+            tunStatus: { .notInstalled },
+            discoverTunNetwork: { _ in .init(physicalInterface: nil, resolvedAddressesByHost: [:]) },
+            prepareTunConfig: { text, _ in text },
+            enableTun: { _ in },
+            disableTun: {},
+            waitForTunStop: {},
+            verifyTunStartup: { Task { true } },
+            userProxyIsRunning: { running },
+            stopUserProxy: { running = false },
+            startUserProxy: { _ in running = true },
+            verifyUserAPI: {},
+            applySystemProxy: { enabled in appliedSystemProxyStates.append(enabled) },
+            stopUserProxyAndClearSystemProxy: {
+                running = false
+                stopAndClearCount += 1
+            },
+            restoreSelectors: {},
+            currentSwitches: { .init(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: true) }
+        )
+
+        let lanOnlyRequest = coordinator.begin(.init(
+            systemProxyEnabled: false,
+            tunEnabled: false,
+            lanProxyEnabled: true,
+            mixedProxyPort: 7890,
+            reason: "开启局域网代理",
+            forceRestart: false,
+            refreshNodeDelays: false
+        ))
+        let plan = RuntimeCoordinator.Plan(
+            tunNeedsReconcile: false,
+            userProxyURL: URL(fileURLWithPath: "/tmp/test-config.json"),
+            userConfigText: "{}",
+            startedAt: Date()
+        )
+        await coordinator.converge(lanOnlyRequest, plan: plan, services: services) { _ in }
+
+        XCTAssertTrue(running)
+        XCTAssertEqual(appliedSystemProxyStates, [false])
+        XCTAssertEqual(stopAndClearCount, 0)
+
+        // Turning LAN proxy off stops user proxy and clears system proxy.
+        var offServices = services
+        offServices.currentSwitches = { .init(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: false) }
+        let offRequest = coordinator.begin(.init(
+            systemProxyEnabled: false,
+            tunEnabled: false,
+            lanProxyEnabled: false,
+            mixedProxyPort: 7890,
+            reason: "关闭局域网代理",
+            forceRestart: false,
+            refreshNodeDelays: false
+        ))
+        await coordinator.converge(offRequest, plan: plan, services: offServices) { _ in }
+
+        XCTAssertFalse(running)
+        XCTAssertEqual(stopAndClearCount, 1)
+    }
+
+    func testTrayActiveStateIncludesLANProxyAndConsolePagesAreContiguous() {
+        XCTAssertTrue(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: true))
+        XCTAssertFalse(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: false))
+        XCTAssertEqual(ConsolePage.allCases.map(\.rawValue), Array(0..<ConsolePage.allCases.count))
+    }
+}
