@@ -633,7 +633,7 @@ final class Runner: @unchecked Sendable {
                     "type": "mixed",
                     "tag": "mixed-in",
                     "listen": "127.0.0.1",
-                    "listen_port": 7890
+                    "listen_port": TungBoxConfig.mixedPort
                 ])
             }
             json["inbounds"] = inbounds

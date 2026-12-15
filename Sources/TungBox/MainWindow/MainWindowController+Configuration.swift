@@ -18,8 +18,9 @@ extension MainWindowController {
         if let parsed = parseConfigObject(from: loaded) {
             let containedSecret = LocalAPIConfiguration.containsSecret(in: parsed)
             let sanitized = LocalAPIConfiguration.removingSecret(from: parsed)
-            let repaired = ConfigCompatibilityChecker.autoFix(config: sanitized)
-            if (containedSecret || !repaired.fixed.isEmpty), let rendered = try? renderConfig(repaired.config) {
+            let migratedPorts = ProxyModeConfig.migrateLegacyDefaultPorts(in: sanitized)
+            let repaired = ConfigCompatibilityChecker.autoFix(config: migratedPorts.config)
+            if (containedSecret || migratedPorts.changed || !repaired.fixed.isEmpty), let rendered = try? renderConfig(repaired.config) {
                 loaded = rendered
                 try? loaded.write(to: url, atomically: true, encoding: .utf8)
             }
@@ -192,7 +193,7 @@ extension MainWindowController {
               "type": "mixed",
               "tag": "mixed-in",
               "listen": "127.0.0.1",
-              "listen_port": 7890
+              "listen_port": \(TungBoxConfig.mixedPort)
             }
           ],
           "outbounds": [
@@ -211,7 +212,7 @@ extension MainWindowController {
         guard let data = editor.string.data(using: .utf8),
               let config = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let inbounds = config["inbounds"] as? [[String: Any]] else {
-            return 7890
+            return TungBoxConfig.mixedPort
         }
 
         for inbound in inbounds {
@@ -228,6 +229,6 @@ extension MainWindowController {
             }
         }
 
-        return 7890
+        return TungBoxConfig.mixedPort
     }
 }

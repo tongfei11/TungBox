@@ -160,7 +160,7 @@ struct TUNRuntimeConfigBuilder {
         }
         config["inbounds"] = inbounds
         if inbounds.count < before {
-            diagnostics.append("[TUN] 守护进程不绑定本地代理端口（7890 由用户代理独占）\n")
+            diagnostics.append("[TUN] 守护进程不绑定本地代理端口（\(TungBoxConfig.mixedPort) 由用户代理独占）\n")
         }
 
         // Keep clash_api (the clash_mode route rules depend on it) but on a dedicated

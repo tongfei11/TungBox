@@ -54,12 +54,57 @@ enum ProxyModeConfig {
         return try? ConfigCodec.render(config)
     }
 
+    /// Migrates legacy standard Clash/sing-box default ports (`7890` / `9090`) in
+    /// persisted profiles to TungBox's dedicated ports (`17890` / `19090`) so existing
+    /// profiles seamlessly stop colliding with other Clash/sing-box instances.
+    static func migrateLegacyDefaultPorts(in config: [String: Any]) -> (config: [String: Any], changed: Bool) {
+        var updated = config
+        var changed = false
+
+        if var inbounds = updated["inbounds"] as? [[String: Any]] {
+            var inboundsChanged = false
+            for index in inbounds.indices {
+                let type = (inbounds[index]["type"] as? String ?? "").lowercased()
+                let listen = (inbounds[index]["listen"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let isLocal = listen.isEmpty || listen == "127.0.0.1" || listen == "localhost" || listen == "::1"
+                if type == "mixed", isLocal,
+                   (inbounds[index]["listen_port"] as? Int) == TungBoxConfig.legacyMixedPort {
+                    inbounds[index]["listen_port"] = TungBoxConfig.mixedPort
+                    inboundsChanged = true
+                    changed = true
+                }
+            }
+            if inboundsChanged {
+                updated["inbounds"] = inbounds
+            }
+        }
+
+        if var experimental = updated["experimental"] as? [String: Any],
+           var clashAPI = experimental["clash_api"] as? [String: Any],
+           let controller = clashAPI["external_controller"] as? String {
+            let normalized = controller.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let legacyControllers: Set<String> = [
+                "127.0.0.1:\(TungBoxConfig.legacyClashAPIPort)",
+                "localhost:\(TungBoxConfig.legacyClashAPIPort)",
+                ":\(TungBoxConfig.legacyClashAPIPort)"
+            ]
+            if legacyControllers.contains(normalized) {
+                clashAPI["external_controller"] = TungBoxConfig.clashAPIListen
+                experimental["clash_api"] = clashAPI
+                updated["experimental"] = experimental
+                changed = true
+            }
+        }
+
+        return (updated, changed)
+    }
+
     static func ensureModeSupport(in config: [String: Any], mode: String, fallbackProxyTag: String) -> [String: Any] {
         var config = config
         var experimental = config["experimental"] as? [String: Any] ?? [:]
         var clashAPI = experimental["clash_api"] as? [String: Any] ?? [:]
         if clashAPI["external_controller"] == nil {
-            clashAPI["external_controller"] = "127.0.0.1:9090"
+            clashAPI["external_controller"] = TungBoxConfig.clashAPIListen
         }
         clashAPI.removeValue(forKey: "secret")
         clashAPI["default_mode"] = mode

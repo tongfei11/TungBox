@@ -228,7 +228,7 @@ extension MainWindowController {
                       self.runtimeTransitionID == transitionID, self.selectorSelectionID == selectionID,
                       self.selectedIndex.map({ self.profiles[$0].id }) == profileID,
                       self.selectorCoordinator.acceptsObservation(observation) else { return }
-                self.recordSelectorObservation(proxiesObj, port: apiPort ?? 9090, source: "托盘刷新")
+                self.recordSelectorObservation(proxiesObj, port: apiPort ?? TungBoxConfig.userClashAPIPort, source: "托盘刷新")
                 self.lastProxiesObj = proxiesObj
                 self.syncNodeDelaysFromClashAPI(proxiesObj: proxiesObj)
                 self.refreshTrayMenuContents()

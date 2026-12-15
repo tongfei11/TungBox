@@ -38,8 +38,8 @@ enum ErrorPresentation {
         let detail: String
         if operation == .tunControlVerification {
             detail = timeout
-                ? "本地控制接口 9091 响应超时，已停止 TUN。请查看 TUN 日志后重试。"
-                : "本地控制接口 9091 校验失败，已停止 TUN。\(error.localizedDescription)"
+                ? "本地控制接口 \(TungBoxConfig.tunDaemonClashPort) 响应超时，已停止 TUN。请查看 TUN 日志后重试。"
+                : "本地控制接口 \(TungBoxConfig.tunDaemonClashPort) 校验失败，已停止 TUN。\(error.localizedDescription)"
         } else {
             detail = timeout ? "操作等待响应超时，请查看日志后重试。" : error.localizedDescription
         }

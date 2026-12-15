@@ -901,7 +901,7 @@ extension MainWindowController {
                         let observation = self.selectorCoordinator.observationToken
                         let proxies = try await ClashAPI.proxies(port: apiPort)
                         guard isCurrent(), self.selectorCoordinator.acceptsObservation(observation) else { return }
-                        self.recordSelectorObservation(proxies, port: apiPort ?? 9090, source: "测速读回")
+                        self.recordSelectorObservation(proxies, port: apiPort ?? TungBoxConfig.userClashAPIPort, source: "测速读回")
                         self.lastProxiesObj = proxies
                         self.syncNodeDelaysFromClashAPI(proxiesObj: proxies)
                         let active = self.resolveActiveOutbound(proxiesObj: proxies)
@@ -1052,7 +1052,7 @@ extension MainWindowController {
 
     func activeSelectorAPIPorts() -> [Int] {
         var ports: [Int] = []
-        if runner.isRunning { ports.append(9090) }
+        if runner.isRunning { ports.append(TungBoxConfig.userClashAPIPort) }
         if isTunRuntimeRunning() { ports.append(TungBoxConfig.tunDaemonClashPort) }
         return ports
     }

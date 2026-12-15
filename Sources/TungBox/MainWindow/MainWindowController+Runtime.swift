@@ -177,7 +177,7 @@ extension MainWindowController {
                     try self.startNormalProxyBlocking(runner: runnerRef, config: url, port: input.mixedProxyPort, reason: input.reason, log: log)
                 }
             },
-            verifyUserAPI: { try await ClashAPI.verifyAuthentication(port: 9090) },
+            verifyUserAPI: { try await ClashAPI.verifyAuthentication(port: TungBoxConfig.userClashAPIPort) },
             applySystemProxy: { [self] enabled in
                 try await coordinator.performBlocking(for: request) { self.applySystemProxyBlocking(enabled: enabled, port: input.mixedProxyPort) }
             },
@@ -458,7 +458,7 @@ extension MainWindowController {
         if supportsIPv6 == false {
             log("[TungBox] 本机无可用 IPv6 出口，普通代理的本地 DNS 与默认节点解析临时仅使用 IPv4；保留显式 IPv6-only 设置\n")
         }
-        let clashPort = 9090
+        let clashPort = TungBoxConfig.userClashAPIPort
         // Clear our own strays, then give the ports a SHORT chance to free. We do NOT
         // hard-fail on the bind probe anymore — sing-box binds with SO_REUSEADDR and
         // is the real authority on whether the port is usable; the probe was vetoing

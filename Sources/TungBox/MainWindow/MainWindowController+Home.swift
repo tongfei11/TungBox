@@ -1175,7 +1175,7 @@ extension MainWindowController {
         // TUN 守护进程是独立 sing-box 进程，clash_api 在 9091。要算 TUN 流量
         // 必须把那个端口也拉上，否则 TUN-only 时 delta 永远是 0、流量统计为 0。
         let extraPorts: [Int] = isTunRuntimeRunning() ? [TungBoxConfig.tunDaemonClashPort] : []
-        let allPorts: [Int] = [9090] + extraPorts
+        let allPorts: [Int] = [TungBoxConfig.userClashAPIPort] + extraPorts
         let proxyAPIPort = delayAPIPort()
         let selectorAPIPorts = activeSelectorAPIPorts()
         let statsTransitionID = runtimeTransitionID
@@ -1199,7 +1199,7 @@ extension MainWindowController {
                     proxiesByPort[port] = proxies
                 }
             }
-            let proxiesObj = proxiesByPort[proxyAPIPort ?? 9090]
+            let proxiesObj = proxiesByPort[proxyAPIPort ?? TungBoxConfig.userClashAPIPort]
             
             let connectionCount: Int
             if let apiConnections {

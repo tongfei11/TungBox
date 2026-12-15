@@ -337,40 +337,42 @@ final class ClashAPIRuntimeTests: XCTestCase {
     }
 
     func testConnectionSnapshotDeduplicatesPortsHandlesPartialFailuresAndPreservesTotals() async throws {
+        let userPort = TungBoxConfig.userClashAPIPort
+        let tunPort = TungBoxConfig.tunDaemonClashPort
         let (multiHandler, multiPorts) = mockSnapshots([
-            9090: .success(id: "p9090", upload: 120, download: 340),
-            9091: .success(id: "c1", upload: 560, download: 780)
+            userPort: .success(id: "u1", upload: 120, download: 340),
+            tunPort: .success(id: "c1", upload: 560, download: 780)
         ])
         try await URLSession.withMock(handler: multiHandler) { session in
-            let snapshot = try await ClashAPI.connectionSnapshot(ports: [9090, 9091, 9091], session: session)
-            XCTAssertEqual(multiPorts.get(), [9090, 9091])
-            XCTAssertEqual(snapshot.connections.map(\.id), ["p9090", "p9091:c1"])
-            XCTAssertEqual(snapshot.totals[9090]?.upload, 120)
-            XCTAssertEqual(snapshot.totals[9090]?.download, 340)
-            XCTAssertEqual(snapshot.totals[9091]?.upload, 560)
-            XCTAssertEqual(snapshot.totals[9091]?.download, 780)
+            let snapshot = try await ClashAPI.connectionSnapshot(ports: [userPort, tunPort, tunPort], session: session)
+            XCTAssertEqual(multiPorts.get(), [userPort, tunPort])
+            XCTAssertEqual(snapshot.connections.map(\.id), ["u1", "p\(tunPort):c1"])
+            XCTAssertEqual(snapshot.totals[userPort]?.upload, 120)
+            XCTAssertEqual(snapshot.totals[userPort]?.download, 340)
+            XCTAssertEqual(snapshot.totals[tunPort]?.upload, 560)
+            XCTAssertEqual(snapshot.totals[tunPort]?.download, 780)
         }
 
         let (partialHandler, partialPorts) = mockSnapshots([
-            9090: .failure,
-            9091: .success(id: "c1", upload: 56, download: 78)
+            userPort: .failure,
+            tunPort: .success(id: "c1", upload: 56, download: 78)
         ])
         try await URLSession.withMock(handler: partialHandler) { session in
-            let snapshot = try await ClashAPI.connectionSnapshot(ports: [9090, 9091], session: session)
-            XCTAssertEqual(partialPorts.get(), [9090, 9091])
-            XCTAssertEqual(snapshot.connections.map(\.id), ["p9091:c1"])
-            XCTAssertNil(snapshot.totals[9090])
-            XCTAssertEqual(snapshot.totals[9091]?.upload, 56)
-            XCTAssertEqual(snapshot.totals[9091]?.download, 78)
+            let snapshot = try await ClashAPI.connectionSnapshot(ports: [userPort, tunPort], session: session)
+            XCTAssertEqual(partialPorts.get(), [userPort, tunPort])
+            XCTAssertEqual(snapshot.connections.map(\.id), ["p\(tunPort):c1"])
+            XCTAssertNil(snapshot.totals[userPort])
+            XCTAssertEqual(snapshot.totals[tunPort]?.upload, 56)
+            XCTAssertEqual(snapshot.totals[tunPort]?.download, 78)
         }
 
-        let (allFailHandler, failPorts) = mockSnapshots([9090: .failure, 9091: .failure])
+        let (allFailHandler, failPorts) = mockSnapshots([userPort: .failure, tunPort: .failure])
         try await URLSession.withMock(handler: allFailHandler) { session in
             do {
-                _ = try await ClashAPI.connectionSnapshot(ports: [9090, 9091], session: session)
+                _ = try await ClashAPI.connectionSnapshot(ports: [userPort, tunPort], session: session)
                 XCTFail("所有端口失败时应抛错")
             } catch {
-                XCTAssertEqual(failPorts.get(), [9090, 9091])
+                XCTAssertEqual(failPorts.get(), [userPort, tunPort])
             }
         }
 

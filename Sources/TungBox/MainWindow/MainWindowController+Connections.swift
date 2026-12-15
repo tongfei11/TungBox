@@ -277,7 +277,7 @@ extension MainWindowController {
         // 同时拉用户代理(9090) 和 TUN 守护进程(9091) 的 connections + totals。
         // 流量累计走 totals 路径，包含 UDP/IPv6/已关闭短连接。
         let extraPorts: [Int] = isTunRuntimeRunning() ? [TungBoxConfig.tunDaemonClashPort] : []
-        let allPorts: [Int] = [9090] + extraPorts
+        let allPorts: [Int] = [TungBoxConfig.userClashAPIPort] + extraPorts
         Task { [self] in
             defer {
                 Task { @MainActor [weak self] in
@@ -423,9 +423,10 @@ extension MainWindowController {
         let conn = conns[row]
         let connectionPort: Int?
         let connectionID: String
-        if conn.id.hasPrefix("p9091:") {
+        let tunPrefix = TungBoxConfig.tunDaemonConnectionPrefix
+        if conn.id.hasPrefix(tunPrefix) {
             connectionPort = TungBoxConfig.tunDaemonClashPort
-            connectionID = String(conn.id.dropFirst("p9091:".count))
+            connectionID = String(conn.id.dropFirst(tunPrefix.count))
         } else {
             connectionPort = nil
             connectionID = conn.id

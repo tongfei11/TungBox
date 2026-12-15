@@ -268,12 +268,17 @@ enum TungBoxConfig {
         return urlTestToleranceDefaultMs
     }
 
-    static let clashAPIListen = "127.0.0.1:9090"
-    static let clashAPIURL = "http://127.0.0.1:9090"
-    static let mixedPort = 7890
+    static let mixedPort = 17890
+    static let userClashAPIPort = 19090
     // The TUN daemon runs as an independent process; it keeps a clash_api for mode
-    // routing but on a dedicated port so it never collides with the user proxy's 9090.
-    static let tunDaemonClashPort = 9091
+    // routing on a dedicated non-standard port so it never collides with user proxy
+    // or other Clash/sing-box instances.
+    static let tunDaemonClashPort = 19091
+    static let clashAPIListen = "127.0.0.1:\(userClashAPIPort)"
+    static let clashAPIURL = "http://127.0.0.1:\(userClashAPIPort)"
+    static let legacyMixedPort = 7890
+    static let legacyClashAPIPort = 9090
+    static var tunDaemonConnectionPrefix: String { "p\(tunDaemonClashPort):" }
     static var userClashAPISecret: String { LocalAPISecret.userProxy }
     static var tunClashAPISecret: String { LocalAPISecret.tunDaemon }
 

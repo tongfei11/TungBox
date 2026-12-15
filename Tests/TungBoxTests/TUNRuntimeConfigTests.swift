@@ -100,7 +100,7 @@ final class TUNRuntimeConfigTests: XCTestCase {
             let nonModeRules = rules.filter { $0["clash_mode"] == nil }
             XCTAssertEqual(nonModeRules.last?["domain"] as? [String], ["keep.test"])
             XCTAssertEqual(try dictionary(result.config, "route")["final"] as? String, "node")
-            XCTAssertTrue(result.diagnostics.contains("[TUN] 守护进程不绑定本地代理端口（7890 由用户代理独占）\n"))
+            XCTAssertTrue(result.diagnostics.contains("[TUN] 守护进程不绑定本地代理端口（\(TungBoxConfig.mixedPort) 由用户代理独占）\n"))
             XCTAssertFalse(result.diagnostics.joined().contains(secret))
         }
     }

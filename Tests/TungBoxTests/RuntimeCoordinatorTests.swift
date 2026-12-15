@@ -771,14 +771,14 @@ extension RuntimeCoordinatorTests {
         }
 
         let tunControl = ErrorPresentation.runtimeFailure(URLError(.timedOut), operation: .tunControlVerification)
-        XCTAssertEqual(tunControl.message, "TUN 启动失败：本地控制接口 9091 响应超时，已停止 TUN。请查看 TUN 日志后重试。")
+        XCTAssertEqual(tunControl.message, "TUN 启动失败：本地控制接口 \(TungBoxConfig.tunDaemonClashPort) 响应超时，已停止 TUN。请查看 TUN 日志后重试。")
         XCTAssertFalse(tunControl.presentsDialog)
         XCTAssertFalse(tunControl.message.contains("认证失败"))
 
         let explicit = NSError.user("本地控制接口未拒绝无认证请求")
         let quietFailure = ErrorPresentation.runtimeFailure(explicit, operation: .tunControlVerification, allowDialog: false)
         XCTAssertFalse(quietFailure.presentsDialog)
-        XCTAssertTrue(quietFailure.message.contains("9091 校验失败，已停止 TUN"))
+        XCTAssertTrue(quietFailure.message.contains("\(TungBoxConfig.tunDaemonClashPort) 校验失败，已停止 TUN"))
         XCTAssertTrue(quietFailure.message.contains(explicit.localizedDescription))
 
         let startFailure = ErrorPresentation.runtimeFailure(NSError.user("TUN 服务不可用：未安装"), operation: .tunStart)
