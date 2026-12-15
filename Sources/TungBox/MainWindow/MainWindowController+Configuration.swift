@@ -38,6 +38,7 @@ extension MainWindowController {
         }
         refreshActiveSubscriptionDescription()
         loadCustomNodeGroupsForCurrentSubscription()
+        migrateLegacyCustomNodeGroupsIfNeeded(profileURL: url)
         if loadedTabIndices.contains(3) {
             subscriptionTable.reloadData()
         }

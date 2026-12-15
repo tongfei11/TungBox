@@ -226,7 +226,8 @@ enum ProxyModeConfig {
             let type = (outbound["type"] as? String ?? "").lowercased()
             guard customGroupTypes.contains(type),
                   let tag = outbound["tag"] as? String,
-                  !builtInGroups.contains(tag) else { return nil }
+                  !builtInGroups.contains(tag),
+                  !NodeGroupProjector.isCompanionAutoTag(tag) else { return nil }
             return tag
         }
 

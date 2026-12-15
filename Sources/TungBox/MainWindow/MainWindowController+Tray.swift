@@ -265,16 +265,17 @@ extension MainWindowController {
         
         if let group = nodeGroups.first(where: { $0.tag == node }),
            NodeGroupProjector.groupOutboundTypes.contains(group.type.lowercased()) {
+            let labelName = NodeGroupProjector.isCompanionAutoTag(node) ? TungBoxConfig.tagAuto : node
             let resolved = resolveActiveOutboundForGroup(groupTag: group.tag, proxiesObj: lastProxiesObj)
             let resolvedNode = resolved.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !resolvedNode.isEmpty, resolvedNode != node {
-                baseString = "\(node) - \(resolvedNode)"
+                baseString = "\(labelName) - \(resolvedNode)"
                 let delay = nodes.first(where: { $0.tag == resolvedNode })?.delay
                 if let delay, !delay.isEmpty, delay != "未测试" {
                     delayStr = delay
                 }
             } else {
-                baseString = node
+                baseString = labelName
             }
         } else {
             baseString = node

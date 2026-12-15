@@ -72,7 +72,7 @@ struct CustomNodeGroup: Codable, Equatable, Sendable {
         id: UUID = UUID(),
         subscriptionID: UUID,
         name: String,
-        type: NodeGroupType = .urltest,
+        type: NodeGroupType = .selector,
         matchMode: NodeGroupMatchMode = .keyword,
         keywords: [String] = [],
         excludeKeywords: [String] = [],

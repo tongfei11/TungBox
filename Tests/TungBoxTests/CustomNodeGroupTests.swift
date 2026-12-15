@@ -184,30 +184,45 @@ final class CustomNodeGroupTests: XCTestCase {
         let outbounds = result.config["outbounds"] as? [[String: Any]] ?? []
         XCTAssertEqual(ProxyModeConfig.preferredProxyTag(from: outbounds, fallback: "direct"), TungBoxConfig.tagManual)
 
-        // Check urltest custom group.
+        // Check custom groups: both project as Selector paired with a companion auto urltest.
+        let usAutoTag = NodeGroupProjector.companionAutoTag(for: "🇺🇸 美国")
         let usOutbound = outbound(named: "🇺🇸 美国", in: result.config)
-        XCTAssertEqual(usOutbound?["type"] as? String, "urltest")
-        XCTAssertEqual(usOutbound?["outbounds"] as? [String], ["🇺🇸 美国 洛杉矶 01", "🇺🇸 US Silicon Valley 02"])
-        XCTAssertEqual(usOutbound?["interval"] as? String, "5m")
-        XCTAssertEqual(usOutbound?["tolerance"] as? Int, 80)
+        XCTAssertEqual(usOutbound?["type"] as? String, "selector")
+        XCTAssertEqual(usOutbound?["outbounds"] as? [String], [usAutoTag, "🇺🇸 美国 洛杉矶 01", "🇺🇸 US Silicon Valley 02"])
+        XCTAssertEqual(usOutbound?["default"] as? String, usAutoTag)
 
-        // Check selector custom group.
+        let usAutoOutbound = outbound(named: usAutoTag, in: result.config)
+        XCTAssertEqual(usAutoOutbound?["type"] as? String, "urltest")
+        XCTAssertEqual(usAutoOutbound?["outbounds"] as? [String], ["🇺🇸 美国 洛杉矶 01", "🇺🇸 US Silicon Valley 02"])
+        XCTAssertEqual(usAutoOutbound?["interval"] as? String, "5m")
+        XCTAssertEqual(usAutoOutbound?["tolerance"] as? Int, 80)
+
+        let jpAutoTag = NodeGroupProjector.companionAutoTag(for: "🇯🇵 日本")
         let jpOutbound = outbound(named: "🇯🇵 日本", in: result.config)
         XCTAssertEqual(jpOutbound?["type"] as? String, "selector")
-        XCTAssertEqual(jpOutbound?["outbounds"] as? [String], ["🇯🇵 日本 东京 01", "🇯🇵 JP Osaka 02"])
-        XCTAssertEqual(jpOutbound?["default"] as? String, "🇯🇵 日本 东京 01")
+        XCTAssertEqual(jpOutbound?["outbounds"] as? [String], [jpAutoTag, "🇯🇵 日本 东京 01", "🇯🇵 JP Osaka 02"])
+        XCTAssertEqual(jpOutbound?["default"] as? String, jpAutoTag)
+
+        let jpAutoOutbound = outbound(named: jpAutoTag, in: result.config)
+        XCTAssertEqual(jpAutoOutbound?["type"] as? String, "urltest")
+        XCTAssertEqual(jpAutoOutbound?["outbounds"] as? [String], ["🇯🇵 日本 东京 01", "🇯🇵 JP Osaka 02"])
 
         // Unmatched group must not be emitted into outbounds.
         XCTAssertNil(outbound(named: "🇬🇧 英国", in: result.config))
+        XCTAssertNil(outbound(named: NodeGroupProjector.companionAutoTag(for: "🇬🇧 英国"), in: result.config))
 
-        // 节点选择 includes active custom groups right after 自动选择.
+        // 节点选择 includes active custom groups (not their companion auto outbounds) right after 自动选择.
         let manualMembers = outbound(named: TungBoxConfig.tagManual, in: result.config)?["outbounds"] as? [String] ?? []
         XCTAssertEqual(Array(manualMembers.prefix(3)), [TungBoxConfig.tagAuto, "🇺🇸 美国", "🇯🇵 日本"])
+        XCTAssertFalse(manualMembers.contains(usAutoTag))
+        XCTAssertFalse(manualMembers.contains(jpAutoTag))
 
-        // ensureModeSupport keeps custom groups inside 全局 as well.
+        // ensureModeSupport keeps custom groups (and excludes companion auto outbounds) inside 全局 as well.
         let withGlobal = ProxyModeConfig.ensureModeSupport(in: result.config, mode: "Global", fallbackProxyTag: "direct")
         let globalMembers = outbound(named: TungBoxConfig.tagGlobal, in: withGlobal)?["outbounds"] as? [String] ?? []
         XCTAssertEqual(Array(globalMembers.prefix(3)), [TungBoxConfig.tagAuto, "🇺🇸 美国", "🇯🇵 日本"])
+        XCTAssertFalse(globalMembers.contains(usAutoTag))
+        XCTAssertFalse(globalMembers.contains(jpAutoTag))
     }
 
     func testProjectionCleansUpDeletedOrDisabledGroupsAndPreservesSelectorDefault() throws {
@@ -234,9 +249,10 @@ final class CustomNodeGroupTests: XCTestCase {
         XCTAssertEqual(outbound(named: "🇯🇵 日本", in: kept.config)?["default"] as? String, "🇯🇵 JP Osaka 02")
         XCTAssertEqual(outbound(named: TungBoxConfig.tagManual, in: kept.config)?["default"] as? String, "🇯🇵 日本")
 
-        // Deleting removes it from outbounds and resets 节点选择.default safely to 自动选择.
+        // Deleting removes both the selector and its companion auto outbound, resetting 节点选择.default safely to 自动选择.
         let removed = NodeGroupProjector.project(config: kept.config, customGroups: [], managedTags: ["🇯🇵 日本"])
         XCTAssertNil(outbound(named: "🇯🇵 日本", in: removed.config))
+        XCTAssertNil(outbound(named: NodeGroupProjector.companionAutoTag(for: "🇯🇵 日本"), in: removed.config))
         let manualMembers = outbound(named: TungBoxConfig.tagManual, in: removed.config)?["outbounds"] as? [String] ?? []
         XCTAssertFalse(manualMembers.contains("🇯🇵 日本"))
         XCTAssertEqual(outbound(named: TungBoxConfig.tagManual, in: removed.config)?["default"] as? String, TungBoxConfig.tagAuto)
@@ -266,9 +282,18 @@ final class CustomNodeGroupTests: XCTestCase {
         let preservedText = ProxyModeConfig.preserveSelectorDefaults(from: oldText, into: refreshedText)
         let preserved = try XCTUnwrap(ConfigCodec.parseObject(from: preservedText))
 
+        let usAutoTag = NodeGroupProjector.companionAutoTag(for: "🇺🇸 美国")
         XCTAssertEqual(
             outbound(named: "🇺🇸 美国", in: preserved)?["outbounds"] as? [String],
+            [usAutoTag, "🇺🇸 US New York 03", "🇺🇸 美国 圣何塞 04"]
+        )
+        XCTAssertEqual(
+            outbound(named: usAutoTag, in: preserved)?["outbounds"] as? [String],
             ["🇺🇸 US New York 03", "🇺🇸 美国 圣何塞 04"]
+        )
+        XCTAssertEqual(
+            outbound(named: "🇺🇸 美国", in: preserved)?["default"] as? String,
+            usAutoTag
         )
         XCTAssertEqual(
             outbound(named: TungBoxConfig.tagManual, in: preserved)?["default"] as? String,
@@ -511,7 +536,105 @@ final class CustomNodeGroupTests: XCTestCase {
         )
 
         XCTAssertNil(outbound(named: "🇯🇵 日本", in: projected.config))
+        XCTAssertNil(outbound(named: NodeGroupProjector.companionAutoTag(for: "🇯🇵 日本"), in: projected.config))
         XCTAssertEqual(outbound(named: "🇯🇵 日本专线", in: projected.config)?["default"] as? String, "🇯🇵 JP Osaka 02")
         XCTAssertEqual(outbound(named: TungBoxConfig.tagManual, in: projected.config)?["default"] as? String, "🇯🇵 日本专线")
+        XCTAssertNotNil(outbound(named: NodeGroupProjector.companionAutoTag(for: "🇯🇵 日本专线"), in: projected.config))
+    }
+
+    func testNeedsSelectorMigrationAndCompanionAutoRename() throws {
+        // Legacy config where 日本 was projected as urltest instead of selector + companion auto.
+        var legacy = baseConfig()
+        var outbounds = legacy["outbounds"] as? [[String: Any]] ?? []
+        outbounds.insert([
+            "type": "urltest",
+            "tag": "🇯🇵 日本",
+            "outbounds": ["🇯🇵 日本 东京 01", "🇯🇵 JP Osaka 02"]
+        ], at: 2)
+        legacy["outbounds"] = outbounds
+
+        let legacyGroup = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇯🇵 日本",
+            type: .urltest,
+            matchMode: .keyword,
+            keywords: ["日本", "JP"]
+        )
+        XCTAssertTrue(NodeGroupProjector.needsSelectorMigration(config: legacy, customGroups: [legacyGroup]))
+
+        var migratedGroup = legacyGroup
+        migratedGroup.type = .selector
+        let migrated = NodeGroupProjector.project(
+            config: legacy,
+            customGroups: [migratedGroup],
+            managedTags: ["🇯🇵 日本"]
+        )
+        XCTAssertFalse(NodeGroupProjector.needsSelectorMigration(config: migrated.config, customGroups: [migratedGroup]))
+        XCTAssertEqual(outbound(named: "🇯🇵 日本", in: migrated.config)?["type"] as? String, "selector")
+        XCTAssertEqual(
+            outbound(named: "🇯🇵 日本", in: migrated.config)?["default"] as? String,
+            NodeGroupProjector.companionAutoTag(for: "🇯🇵 日本")
+        )
+
+        // Renaming while on companion auto migrates default to the new companion auto tag.
+        var renamed = migratedGroup
+        renamed.name = "🇯🇵 东京组"
+        let afterRename = NodeGroupProjector.project(
+            config: migrated.config,
+            customGroups: [renamed],
+            managedTags: ["🇯🇵 日本"],
+            renamedTags: ["🇯🇵 日本": "🇯🇵 东京组"]
+        )
+        XCTAssertEqual(
+            outbound(named: "🇯🇵 东京组", in: afterRename.config)?["default"] as? String,
+            NodeGroupProjector.companionAutoTag(for: "🇯🇵 东京组")
+        )
+
+        // Nested OutboundSelection resolution handles 节点选择 -> custom selector -> companion auto -> leaf node.
+        let jpAuto = NodeGroupProjector.companionAutoTag(for: "🇯🇵 东京组")
+        let proxiesObj: [String: Any] = [
+            "proxies": [
+                TungBoxConfig.tagManual: ["type": "Selector", "now": "🇯🇵 东京组"],
+                "🇯🇵 东京组": ["type": "Selector", "now": jpAuto],
+                jpAuto: ["type": "URLTest", "now": "🇯🇵 JP Osaka 02"]
+            ]
+        ]
+        let configText = try ConfigCodec.render(afterRename.config)
+        let groups = ConfigInspection.parseNodeGroups(from: configText)
+        let resolvedAuto = OutboundSelection.resolve(
+            group: TungBoxConfig.tagManual,
+            proxiesObject: proxiesObj,
+            groups: groups,
+            configText: configText
+        )
+        XCTAssertEqual(resolvedAuto.name, "🇯🇵 JP Osaka 02")
+        XCTAssertTrue(resolvedAuto.isAuto)
+    }
+
+    @MainActor
+    func testOptimisticSelectionStateUpdatesCustomAndPrimarySelectorsTogether() {
+        let groups = [
+            NodeGroupInfo(tag: TungBoxConfig.tagManual, type: "selector", members: [TungBoxConfig.tagAuto, "🇯🇵 日本", "🇺🇸 美国"], current: TungBoxConfig.tagAuto),
+            NodeGroupInfo(tag: "🇯🇵 日本", type: "selector", members: [NodeGroupProjector.companionAutoTag(for: "🇯🇵 日本"), "🇯🇵 日本 东京 01"], current: NodeGroupProjector.companionAutoTag(for: "🇯🇵 日本"))
+        ]
+        let proxiesObj: [String: Any] = [
+            "proxies": [
+                TungBoxConfig.tagManual: ["type": "Selector", "now": TungBoxConfig.tagAuto],
+                "🇯🇵 日本": ["type": "Selector", "now": NodeGroupProjector.companionAutoTag(for: "🇯🇵 日本")]
+            ]
+        ]
+        let updated = MainWindowController.optimisticSelectionState(
+            nodeGroups: groups,
+            proxiesObj: proxiesObj,
+            updates: [
+                (group: "🇯🇵 日本", node: "🇯🇵 日本 东京 01"),
+                (group: TungBoxConfig.tagManual, node: "🇯🇵 日本")
+            ]
+        )
+        XCTAssertEqual(updated.nodeGroups.first(where: { $0.tag == "🇯🇵 日本" })?.current, "🇯🇵 日本 东京 01")
+        XCTAssertEqual(updated.nodeGroups.first(where: { $0.tag == TungBoxConfig.tagManual })?.current, "🇯🇵 日本")
+        let runtimeProxies = updated.proxiesObj?["proxies"] as? [String: Any]
+        XCTAssertEqual((runtimeProxies?["🇯🇵 日本"] as? [String: Any])?["now"] as? String, "🇯🇵 日本 东京 01")
+        XCTAssertEqual((runtimeProxies?[TungBoxConfig.tagManual] as? [String: Any])?["now"] as? String, "🇯🇵 日本")
     }
 }

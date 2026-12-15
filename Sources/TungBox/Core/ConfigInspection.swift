@@ -166,6 +166,7 @@ enum ConfigInspection {
             let tag = (outbound["tag"] as? String) ?? ""
             return NodeGroupProjector.groupOutboundTypes.contains(type)
                 && !NodeGroupProjector.builtInGroupTags.contains(tag)
+                && !NodeGroupProjector.isCompanionAutoTag(tag)
         }
         for group in customGroupOutbounds {
             let tag = (group["tag"] as? String) ?? "未命名"

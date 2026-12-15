@@ -11,6 +11,21 @@ enum NodeGroupProjector {
         "selector", "urltest", "url-test", "fallback"
     ]
 
+    static let companionAutoSuffix = " · 自动选择"
+
+    static func companionAutoTag(for groupTag: String) -> String {
+        "\(groupTag)\(companionAutoSuffix)"
+    }
+
+    static func isCompanionAutoTag(_ tag: String) -> Bool {
+        tag.hasSuffix(companionAutoSuffix)
+    }
+
+    static func customGroupTag(fromCompanionAutoTag tag: String) -> String? {
+        guard tag.hasSuffix(companionAutoSuffix) else { return nil }
+        return String(tag.dropLast(companionAutoSuffix.count))
+    }
+
     static let builtInGroupTags: Set<String> = [
         TungBoxConfig.tagAuto,
         TungBoxConfig.tagManual,
@@ -154,6 +169,9 @@ enum NodeGroupProjector {
         guard !reservedTags.contains(trimmedName) else {
             throw NSError.user("「\(trimmedName)」为系统保留名称，请换一个名称")
         }
+        guard !isCompanionAutoTag(trimmedName) else {
+            throw NSError.user("节点组名称不能以「\(companionAutoSuffix)」结尾")
+        }
         if existing.contains(where: { $0.id != group.id && $0.name == trimmedName }) {
             throw NSError.user("当前订阅已存在同名节点组「\(trimmedName)」")
         }
@@ -240,7 +258,32 @@ enum NodeGroupProjector {
         (try? matchingNodeTagsOrThrow(for: group, in: nodeTags)) ?? []
     }
 
+    /// Returns true if any enabled custom group still uses the legacy urltest-only
+    /// projection (instead of a selector paired with its companion auto-select urltest).
+    static func needsSelectorMigration(config: [String: Any], customGroups: [CustomNodeGroup]) -> Bool {
+        let outbounds = config["outbounds"] as? [[String: Any]] ?? []
+        let outboundByTag = Dictionary(
+            outbounds.compactMap { outbound -> (String, [String: Any])? in
+                guard let tag = outbound["tag"] as? String else { return nil }
+                return (tag, outbound)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for group in customGroups where group.enabled {
+            if group.type != .selector { return true }
+            let tag = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let outbound = outboundByTag[tag] else { continue }
+            let type = (outbound["type"] as? String ?? "").lowercased()
+            if type != "selector" { return true }
+            let autoTag = companionAutoTag(for: tag)
+            let members = outbound["outbounds"] as? [String] ?? []
+            if !members.contains(autoTag) || outboundByTag[autoTag] == nil { return true }
+        }
+        return false
+    }
+
     /// Projects enabled, non-empty custom node groups into `config["outbounds"]`
+    /// as Selector groups with an embedded companion `urltest` ("自动选择") member,
     /// and updates `节点选择` and `全局` selector member lists.
     ///
     /// - Parameters:
@@ -261,10 +304,11 @@ enum NodeGroupProjector {
         var outbounds = config["outbounds"] as? [[String: Any]] ?? []
         let nodeTags = physicalNodeTags(in: config)
 
-        let allManagedTags = managedTags
+        let baseManagedTags = managedTags
             .union(renamedTags.keys)
             .union(customGroups.map(\.name))
             .subtracting(builtInGroupTags)
+        let allManagedTags = baseManagedTags.union(baseManagedTags.map { companionAutoTag(for: $0) })
 
         // Capture existing selector defaults before stripping old custom groups so
         // in-place edits and renames preserve the user's current manual pick inside a custom selector.
@@ -278,11 +322,12 @@ enum NodeGroupProjector {
         }
         for (oldTag, newTag) in renamedTags {
             if existingDefaults[newTag] == nil, let oldDefault = existingDefaults[oldTag] {
-                existingDefaults[newTag] = oldDefault
+                let oldAuto = companionAutoTag(for: oldTag)
+                existingDefaults[newTag] = (oldDefault == oldAuto) ? companionAutoTag(for: newTag) : oldDefault
             }
         }
 
-        // Remove previously projected custom groups.
+        // Remove previously projected custom groups and their companion urltest outbounds.
         outbounds.removeAll { outbound in
             guard let tag = outbound["tag"] as? String,
                   allManagedTags.contains(tag) else { return false }
@@ -301,19 +346,33 @@ enum NodeGroupProjector {
 
         for group in orderedGroups where group.enabled {
             let tag = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !tag.isEmpty, !reservedTags.contains(tag), !usedTags.contains(tag) else { continue }
+            guard !tag.isEmpty, !reservedTags.contains(tag), !isCompanionAutoTag(tag), !usedTags.contains(tag) else { continue }
             let matched = matchingNodeTags(for: group, in: nodeTags)
             guard !matched.isEmpty else {
                 unmatchedGroupNames.append(tag)
                 continue
             }
 
-            let outbound: [String: Any]
-            switch group.type {
-            case .urltest:
-                outbound = [
+            let autoTag = companionAutoTag(for: tag)
+            let includeAuto = !usedTags.contains(autoTag)
+            let selectorMembers = includeAuto ? ([autoTag] + matched) : matched
+            let preserved = existingDefaults[tag].flatMap { selectorMembers.contains($0) ? $0 : nil }
+            let defaultPick = preserved ?? (includeAuto ? autoTag : matched[0])
+
+            let selectorOutbound: [String: Any] = [
+                "type": "selector",
+                "tag": tag,
+                "outbounds": selectorMembers,
+                "default": defaultPick,
+                "interrupt_exist_connections": true
+            ]
+            generatedOutbounds.append(selectorOutbound)
+            usedTags.insert(tag)
+
+            if includeAuto {
+                let autoOutbound: [String: Any] = [
                     "type": "urltest",
-                    "tag": tag,
+                    "tag": autoTag,
                     "outbounds": matched,
                     "url": urlTestURL,
                     "interval": urlTestInterval,
@@ -321,20 +380,11 @@ enum NodeGroupProjector {
                     "idle_timeout": "10m",
                     "interrupt_exist_connections": true
                 ]
-            case .selector:
-                let preserved = existingDefaults[tag].flatMap { matched.contains($0) ? $0 : nil }
-                outbound = [
-                    "type": "selector",
-                    "tag": tag,
-                    "outbounds": matched,
-                    "default": preserved ?? matched[0],
-                    "interrupt_exist_connections": true
-                ]
+                generatedOutbounds.append(autoOutbound)
+                usedTags.insert(autoTag)
             }
 
-            generatedOutbounds.append(outbound)
             activeGroupTags.append(tag)
-            usedTags.insert(tag)
         }
 
         // Insert custom groups right after 节点选择 so 节点选择 always remains the first

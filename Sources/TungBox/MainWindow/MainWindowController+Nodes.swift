@@ -150,6 +150,7 @@ extension MainWindowController {
             return
         }
         let visibleGroups = nodeGroups.filter { group in
+            if NodeGroupProjector.isCompanionAutoTag(group.tag) { return false }
             if modeValue == "global" { return group.tag != TungBoxConfig.tagManual }
             return group.tag != TungBoxConfig.tagGlobal
         }
@@ -205,10 +206,44 @@ extension MainWindowController {
         }
     }
 
+    private func activePrimaryProxyGroupTag() -> String {
+        OutboundSelection.group(for: selectedMode().value)
+    }
+
+    private func currentSelection(for groupTag: String) -> String {
+        if isProxyRuntimeRunning(),
+           let proxies = lastProxiesObj?["proxies"] as? [String: Any],
+           let runtimeGroup = proxies[groupTag] as? [String: Any],
+           let now = runtimeGroup["now"] as? String, !now.isEmpty {
+            return now
+        }
+        return nodeGroups.first(where: { $0.tag == groupTag })?.current ?? ""
+    }
+
     func nodeGroupCard(group: NodeGroupInfo, nodeByTag: [String: NodeInfo]) -> NSView {
         let card = MD3Panel()
         card.type = .elevated
         card.translatesAutoresizingMaskIntoConstraints = false
+
+        let primaryGroupTag = activePrimaryProxyGroupTag()
+        let primaryCurrent = currentSelection(for: primaryGroupTag)
+        let customTagSet = Set(customNodeGroups.map(\.name))
+        let isPrimaryGroup = (group.tag == primaryGroupTag)
+        let customMeta = customNodeGroup(named: group.tag)
+        let isCustomGroup = (customMeta != nil)
+        let isGroupActiveAsPrimary: Bool = {
+            if isPrimaryGroup { return !customTagSet.contains(primaryCurrent) }
+            if isCustomGroup { return primaryCurrent == group.tag }
+            return true
+        }()
+
+        let rawMembers = group.members.isEmpty ? nodes.map(\.tag) : group.members
+        let displayMembers: [String] = isPrimaryGroup
+            ? rawMembers.filter { !customTagSet.contains($0) }
+            : rawMembers
+        let displayCount = isCustomGroup
+            ? displayMembers.filter { !NodeGroupProjector.isCompanionAutoTag($0) }.count
+            : displayMembers.count
 
         let groupTitle = group.tag == TungBoxConfig.tagGlobal ? "Global"
             : (group.tag == TungBoxConfig.tagManual ? "代理组" : group.tag)
@@ -217,13 +252,14 @@ extension MainWindowController {
         titleLabel.textColor = MD3.onSurface
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let customMeta = customNodeGroup(named: group.tag)
         let matchTag = customMeta.map {
             $0.matchMode == .keyword ? ($0.useRegex ? " · 正则" : " · 关键词") : " · 手动"
         } ?? ""
-        let metaLabel = NSTextField(labelWithString: "· \(groupDisplayType(group.type))\(matchTag) · \(group.members.count)/\(group.members.count)")
+        let metaLabel = NSTextField(labelWithString: "· \(groupDisplayType(group.type))\(matchTag) · \(displayCount)/\(displayCount)")
         metaLabel.font = .systemFont(ofSize: 10, weight: .medium)
         metaLabel.textColor = MD3.onSurfaceVariant
+        metaLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let currentDelay = groupDelay(group: group, nodeByTag: nodeByTag)
@@ -248,8 +284,9 @@ extension MainWindowController {
         headerRightViews.append(delayButton)
         let headerActions = NSStackView(views: headerRightViews)
         headerActions.orientation = .horizontal
-        headerActions.spacing = 4
+        headerActions.spacing = 2
         headerActions.alignment = .centerY
+        headerActions.setContentHuggingPriority(.required, for: .horizontal)
         headerActions.translatesAutoresizingMaskIntoConstraints = false
 
         let resolved = resolveActiveOutboundForGroup(groupTag: group.tag, proxiesObj: isProxyRuntimeRunning() ? lastProxiesObj : nil)
@@ -258,9 +295,18 @@ extension MainWindowController {
         // in the header. Selector groups keep it to show they route through auto.
         let isAutoGroup = ["urltest", "url-test", "fallback"].contains(group.type.lowercased())
         let displayNode = (resolved.isAuto && !isAutoGroup) ? "\(resolved.name) (自动)" : resolved.name
-        let currentLabel = NSTextField(labelWithString: "➜ \(displayNode)")
+        let headerStatusText: String
+        if isPrimaryGroup && customTagSet.contains(primaryCurrent) {
+            headerStatusText = "➜ 当前使用「\(primaryCurrent)」· \(displayNode)"
+        } else if isCustomGroup && !isGroupActiveAsPrimary {
+            headerStatusText = "➜ 未选为主代理 · \(displayNode)"
+        } else {
+            headerStatusText = "➜ \(displayNode)"
+        }
+        let currentLabel = NSTextField(labelWithString: headerStatusText)
         currentLabel.font = .systemFont(ofSize: 12, weight: .medium)
         currentLabel.textColor = MD3.onSurfaceVariant
+        currentLabel.lineBreakMode = .byTruncatingTail
         currentLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let grid = NSStackView()
@@ -270,12 +316,12 @@ extension MainWindowController {
         grid.translatesAutoresizingMaskIntoConstraints = false
 
         var rowViews: [[NSView]] = []
-        let members = group.members.isEmpty ? nodes.map(\.tag) : group.members
+        let members = displayMembers
         for pair in stride(from: 0, to: members.count, by: 2) {
-            let first = nodeTile(group: group, nodeTag: members[pair], node: nodeByTag[members[pair]])
+            let first = nodeTile(group: group, nodeTag: members[pair], node: nodeByTag[members[pair]], isGroupActive: isGroupActiveAsPrimary)
             let second: NSView
             if pair + 1 < members.count {
-                second = nodeTile(group: group, nodeTag: members[pair + 1], node: nodeByTag[members[pair + 1]])
+                second = nodeTile(group: group, nodeTag: members[pair + 1], node: nodeByTag[members[pair + 1]], isGroupActive: isGroupActiveAsPrimary)
             } else {
                 second = NSView()
                 second.translatesAutoresizingMaskIntoConstraints = false
@@ -283,7 +329,7 @@ extension MainWindowController {
             rowViews.append([first, second])
         }
         if rowViews.isEmpty {
-            rowViews = [[nodeTile(group: group, nodeTag: group.current, node: nodeByTag[group.current]), NSView()]]
+            rowViews = [[nodeTile(group: group, nodeTag: group.current, node: nodeByTag[group.current], isGroupActive: isGroupActiveAsPrimary), NSView()]]
         }
         for row in rowViews {
             let rowStack = NSStackView(views: row)
@@ -314,13 +360,14 @@ extension MainWindowController {
 
             metaLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
             metaLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            metaLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerActions.leadingAnchor, constant: -6),
 
             headerActions.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
             headerActions.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
 
             currentLabel.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             currentLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
-            currentLabel.trailingAnchor.constraint(lessThanOrEqualTo: headerActions.leadingAnchor, constant: -12),
+            currentLabel.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -16),
 
             grid.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
             grid.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
@@ -343,6 +390,7 @@ extension MainWindowController {
         button.action = #selector(customGroupCardActionClicked(_:))
         button.translatesAutoresizingMaskIntoConstraints = false
         button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        button.widthAnchor.constraint(equalToConstant: 46).isActive = true
         return button
     }
 
@@ -360,12 +408,14 @@ extension MainWindowController {
         titleLabel.textColor = MD3.onSurfaceVariant
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let typeText = group.type == .urltest ? "URLTest" : "Selector"
+        let typeText = "Selector"
         let matchText = group.matchMode == .keyword ? (group.useRegex ? "正则" : "关键词") : "手动"
         let statusText = group.enabled ? "0 个匹配节点" : "已停用"
         let metaLabel = NSTextField(labelWithString: "· \(typeText) · \(matchText) · \(statusText)")
         metaLabel.font = .systemFont(ofSize: 10, weight: .medium)
         metaLabel.textColor = MD3.onSurfaceVariant
+        metaLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let toggleBtn = makeCustomGroupCardButton(title: group.enabled ? "停用" : "启用", style: .text) { [weak self] in
@@ -379,8 +429,9 @@ extension MainWindowController {
         }
         let actions = NSStackView(views: [toggleBtn, editBtn, deleteBtn])
         actions.orientation = .horizontal
-        actions.spacing = 4
+        actions.spacing = 2
         actions.alignment = .centerY
+        actions.setContentHuggingPriority(.required, for: .horizontal)
         actions.translatesAutoresizingMaskIntoConstraints = false
 
         let detailText: String
@@ -410,6 +461,7 @@ extension MainWindowController {
 
             metaLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
             metaLabel.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            metaLabel.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -6),
 
             actions.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
             actions.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
@@ -423,11 +475,11 @@ extension MainWindowController {
         return card
     }
 
-    func nodeTile(group: NodeGroupInfo, nodeTag: String, node: NodeInfo?) -> NSView {
+    func nodeTile(group: NodeGroupInfo, nodeTag: String, node: NodeInfo?, isGroupActive: Bool = true) -> NSView {
         let proxies = lastProxiesObj?["proxies"] as? [String: Any]
         let runtimeGroup = proxies?[group.tag] as? [String: Any]
         let current = isProxyRuntimeRunning() ? (runtimeGroup?["now"] as? String ?? group.current) : group.current
-        let isSelected = nodeTag == current
+        let isSelected = isGroupActive && (nodeTag == current)
         let tile = MD3NodeTileView()
         tile.groupTag = group.tag
         tile.nodeTag = nodeTag
@@ -440,12 +492,12 @@ extension MainWindowController {
         // but their delay affordance remains display-only. Selecting the group must not start a test.
         tile.isInteractive = isSelector
         
-        var displayName = nodeTag
+        var displayName = NodeGroupProjector.isCompanionAutoTag(nodeTag) ? TungBoxConfig.tagAuto : nodeTag
         var displayDelay = node?.delay ?? ""
         let displayType = node?.type.lowercased() ?? specialNodeType(nodeTag)
         
         if let nestedGroup {
-            displayName = nodeTag
+            displayName = NodeGroupProjector.isCompanionAutoTag(nodeTag) ? TungBoxConfig.tagAuto : nodeTag
             let resolvedTag = resolveActiveOutboundForGroup(groupTag: nestedGroup.tag, proxiesObj: isProxyRuntimeRunning() ? lastProxiesObj : nil).name
             if let resolvedNodeInfo = nodes.first(where: { $0.tag == (resolvedTag.isEmpty ? nestedGroup.current : resolvedTag) }) {
                 displayDelay = resolvedNodeInfo.delay
@@ -810,32 +862,44 @@ extension MainWindowController {
     static func optimisticSelectionState(
         nodeGroups: [NodeGroupInfo],
         proxiesObj: [String: Any]?,
-        nodeTag: String,
-        groupTag: String
+        updates: [(group: String, node: String)]
     ) -> (nodeGroups: [NodeGroupInfo], proxiesObj: [String: Any]?) {
         var updatedGroups = nodeGroups
-        if let index = updatedGroups.firstIndex(where: { $0.tag == groupTag }) {
-            updatedGroups[index].current = nodeTag
-        }
-
         var updatedProxiesObj = proxiesObj
-        if var root = updatedProxiesObj,
-           var proxies = root["proxies"] as? [String: Any] {
-            var runtimeGroup = proxies[groupTag] as? [String: Any] ?? [:]
-            runtimeGroup["now"] = nodeTag
-            proxies[groupTag] = runtimeGroup
-            root["proxies"] = proxies
-            updatedProxiesObj = root
+        for update in updates {
+            if let index = updatedGroups.firstIndex(where: { $0.tag == update.group }) {
+                updatedGroups[index].current = update.node
+            }
+            if var root = updatedProxiesObj,
+               var proxies = root["proxies"] as? [String: Any] {
+                var runtimeGroup = proxies[update.group] as? [String: Any] ?? [:]
+                runtimeGroup["now"] = update.node
+                proxies[update.group] = runtimeGroup
+                root["proxies"] = proxies
+                updatedProxiesObj = root
+            }
         }
         return (updatedGroups, updatedProxiesObj)
     }
 
-    func applyOptimisticNodeSelection(nodeTag: String, groupTag: String) {
+    static func optimisticSelectionState(
+        nodeGroups: [NodeGroupInfo],
+        proxiesObj: [String: Any]?,
+        nodeTag: String,
+        groupTag: String
+    ) -> (nodeGroups: [NodeGroupInfo], proxiesObj: [String: Any]?) {
+        optimisticSelectionState(
+            nodeGroups: nodeGroups,
+            proxiesObj: proxiesObj,
+            updates: [(group: groupTag, node: nodeTag)]
+        )
+    }
+
+    func applyOptimisticNodeSelection(updates: [(group: String, node: String)], fallbackNodeTag: String) {
         let state = Self.optimisticSelectionState(
             nodeGroups: nodeGroups,
             proxiesObj: lastProxiesObj,
-            nodeTag: nodeTag,
-            groupTag: groupTag
+            updates: updates
         )
         nodeGroups = state.nodeGroups
         lastProxiesObj = state.proxiesObj
@@ -843,13 +907,17 @@ extension MainWindowController {
 
         if isProxyServiceActiveOrRequested() {
             let active = resolveActiveOutbound(proxiesObj: lastProxiesObj)
-            currentNodeNameLabel.stringValue = active.name.isEmpty ? nodeTag : active.name
+            currentNodeNameLabel.stringValue = active.name.isEmpty ? fallbackNodeTag : active.name
             currentNodeAutoBadge.isHidden = !active.isAuto
             let delay = nodes.first(where: { $0.tag == active.name })?.delay ?? "—"
             currentNodeDelayLabel.stringValue = delay == "未测试" ? "—" : delay
             currentNodeDelayLabel.textColor = MD3.latencyTextColor(currentNodeDelayLabel.stringValue)
             refreshTrayIcon()
         }
+    }
+
+    func applyOptimisticNodeSelection(nodeTag: String, groupTag: String) {
+        applyOptimisticNodeSelection(updates: [(group: groupTag, node: nodeTag)], fallbackNodeTag: nodeTag)
     }
 
     func selectNode(_ nodeTag: String, inGroup groupTag: String) {
@@ -863,22 +931,42 @@ extension MainWindowController {
         let selectionID = selectorSelectionID
         let transitionID = runtimeTransitionID
 
-        applyOptimisticNodeSelection(nodeTag: nodeTag, groupTag: groupTag)
+        // Selecting a node inside a custom Selector group also switches the active
+        // primary selector (节点选择 / 全局) to that custom group so main traffic follows
+        // it and the default proxy group unchecks cleanly.
+        let primaryGroupTag = activePrimaryProxyGroupTag()
+        var updates: [(group: String, node: String)] = [(group: groupTag, node: nodeTag)]
+        if groupTag != primaryGroupTag,
+           let primaryGroup = nodeGroups.first(where: { $0.tag == primaryGroupTag }),
+           primaryGroup.type.lowercased() == "selector",
+           primaryGroup.members.contains(groupTag) {
+            updates.append((group: primaryGroupTag, node: groupTag))
+        }
+
+        applyOptimisticNodeSelection(updates: updates, fallbackNodeTag: nodeTag)
         do {
             guard var config = parseConfigObject(from: previousConfig),
-                  var outbounds = config["outbounds"] as? [[String: Any]],
-                  let group = outbounds.firstIndex(where: { $0["tag"] as? String == groupTag && $0["type"] as? String == "selector" }),
-                  (outbounds[group]["outbounds"] as? [String] ?? []).contains(nodeTag) else {
-                throw NSError.user("当前配置中未找到可用的节点选择：\(groupTag) / \(nodeTag)")
+                  var outbounds = config["outbounds"] as? [[String: Any]] else {
+                throw NSError.user("当前配置不是有效 JSON")
             }
-            // Persist intent before yielding to HTTP. A concurrent startup/reload
-            // must see this choice rather than restoring the previous auto default.
-            outbounds[group]["default"] = nodeTag
+            for update in updates {
+                guard let group = outbounds.firstIndex(where: {
+                    $0["tag"] as? String == update.group && ($0["type"] as? String)?.lowercased() == "selector"
+                }),
+                (outbounds[group]["outbounds"] as? [String] ?? []).contains(update.node) else {
+                    throw NSError.user("当前配置中未找到可用的节点选择：\(update.group) / \(update.node)")
+                }
+                // Persist intent before yielding to HTTP. A concurrent startup/reload
+                // must see this choice rather than restoring the previous auto default.
+                outbounds[group]["default"] = update.node
+            }
             config["outbounds"] = outbounds
             editor.string = try renderConfig(config)
             _ = try saveCurrent()
-            selectorCoordinator.remember(profile: profileID, group: groupTag, node: nodeTag)
-            applyOptimisticNodeSelection(nodeTag: nodeTag, groupTag: groupTag)
+            for update in updates {
+                selectorCoordinator.remember(profile: profileID, group: update.group, node: update.node)
+            }
+            applyOptimisticNodeSelection(updates: updates, fallbackNodeTag: nodeTag)
         } catch {
             editor.string = previousConfig
             nodeGroups = previousNodeGroups

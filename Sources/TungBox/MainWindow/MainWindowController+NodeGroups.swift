@@ -6,7 +6,6 @@ final class CustomNodeGroupDialogContext {
     let existing: CustomNodeGroup?
     let nameField: MD3TextField
     let presetPopup: MD3PopUpButton
-    let typeControl: MD3SegmentedControl
     let matchModeControl: MD3SegmentedControl
     let keywordsField: MD3TextField
     let excludeField: MD3TextField
@@ -30,7 +29,6 @@ final class CustomNodeGroupDialogContext {
         existing: CustomNodeGroup?,
         nameField: MD3TextField,
         presetPopup: MD3PopUpButton,
-        typeControl: MD3SegmentedControl,
         matchModeControl: MD3SegmentedControl,
         keywordsField: MD3TextField,
         excludeField: MD3TextField,
@@ -45,7 +43,6 @@ final class CustomNodeGroupDialogContext {
         self.existing = existing
         self.nameField = nameField
         self.presetPopup = presetPopup
-        self.typeControl = typeControl
         self.matchModeControl = matchModeControl
         self.keywordsField = keywordsField
         self.excludeField = excludeField
@@ -79,7 +76,37 @@ extension MainWindowController {
         let customNames = Set(customNodeGroups.map(\.name))
         return nodeGroups
             .map(\.tag)
-            .filter { !NodeGroupProjector.builtInGroupTags.contains($0) && (customNames.isEmpty || customNames.contains($0)) }
+            .filter {
+                !NodeGroupProjector.builtInGroupTags.contains($0)
+                    && !NodeGroupProjector.isCompanionAutoTag($0)
+                    && (customNames.isEmpty || customNames.contains($0))
+            }
+    }
+
+    /// Upgrades legacy urltest-only custom node groups on profile load so every custom
+    /// group becomes a Selector paired with an embedded auto-select (`urltest`) member.
+    func migrateLegacyCustomNodeGroupsIfNeeded(profileURL: URL) {
+        guard let sub = currentSubscription(),
+              !customNodeGroups.isEmpty,
+              let parsed = parseConfigObject(from: editor.string),
+              NodeGroupProjector.needsSelectorMigration(config: parsed, customGroups: customNodeGroups) else {
+            return
+        }
+        let migratedGroups = customNodeGroups.map { group -> CustomNodeGroup in
+            var copy = group
+            copy.type = .selector
+            return copy
+        }
+        let projection = NodeGroupProjector.project(
+            config: parsed,
+            customGroups: migratedGroups,
+            managedTags: Set(customNodeGroups.map(\.name))
+        )
+        guard let rendered = try? renderConfig(projection.config) else { return }
+        try? store.saveCustomNodeGroups(migratedGroups, for: sub.id)
+        customNodeGroups = migratedGroups
+        editor.string = rendered
+        try? rendered.write(to: profileURL, atomically: true, encoding: .utf8)
     }
 
     // MARK: - Actions
@@ -163,12 +190,6 @@ extension MainWindowController {
         nameField.placeholderString = "例如 🇺🇸 美国 / 🇯🇵 日本 / AI 专用"
         nameField.translatesAutoresizingMaskIntoConstraints = false
         nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
-
-        let typeControl = MD3SegmentedControl()
-        typeControl.items = ["自动测速 (URLTest)", "手动选择 (Selector)"]
-        typeControl.selectedSegment = (existing?.type == .selector) ? 1 : 0
-        typeControl.translatesAutoresizingMaskIntoConstraints = false
-        typeControl.heightAnchor.constraint(equalToConstant: 34).isActive = true
 
         let matchModeControl = MD3SegmentedControl()
         matchModeControl.items = ["关键词自动匹配", "手动勾选节点"]
@@ -317,7 +338,6 @@ extension MainWindowController {
             existing: existing,
             nameField: nameField,
             presetPopup: presetPopup,
-            typeControl: typeControl,
             matchModeControl: matchModeControl,
             keywordsField: keywordsField,
             excludeField: excludeField,
@@ -339,7 +359,6 @@ extension MainWindowController {
         let stack = NSStackView(views: [
             sectionLabel("快速模板（可选）"), presetPopup,
             sectionLabel("分组名称"), nameField,
-            sectionLabel("分组类型"), typeControl,
             sectionLabel("节点匹配方式"), matchModeControl,
             modeSlotStack
         ])
@@ -359,7 +378,6 @@ extension MainWindowController {
             container.widthAnchor.constraint(equalToConstant: 460),
             presetPopup.widthAnchor.constraint(equalTo: stack.widthAnchor),
             nameField.widthAnchor.constraint(equalTo: stack.widthAnchor),
-            typeControl.widthAnchor.constraint(equalTo: stack.widthAnchor),
             matchModeControl.widthAnchor.constraint(equalTo: stack.widthAnchor),
             modeSlotStack.widthAnchor.constraint(equalTo: stack.widthAnchor)
         ])
@@ -388,7 +406,7 @@ extension MainWindowController {
             title: isEditing ? "编辑节点组" : "新建自定义节点组",
             message: isEditing
                 ? "修改后点击保存即可更新并重新生成配置。"
-                : "将同一国家或地区的节点归为一组，可在规则集（如 AI 分流）或主代理中直接使用。",
+                : "自定义节点组支持组内自动选择或手动切换单个节点，可在节点页直接选用或在规则分流中引用。",
             customView: container,
             confirmTitle: isEditing ? "保存" : "创建"
         )
@@ -397,7 +415,6 @@ extension MainWindowController {
         dialog.onConfirm = { [weak self, weak dialog] in
             guard let self, let ctx = self.customNodeGroupDialogContext else { return }
             let name = ctx.nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let type: NodeGroupType = ctx.typeControl.selectedSegment == 1 ? .selector : .urltest
             let matchMode: NodeGroupMatchMode = ctx.matchModeControl.selectedSegment == 1 ? .manual : .keyword
             let useRegex = matchMode == .keyword && ctx.regexCheckbox.isChecked
             let keywords = NodeGroupProjector.parsePatterns(ctx.keywordsField.stringValue, useRegex: useRegex)
@@ -408,7 +425,7 @@ extension MainWindowController {
                 let ok = await self.saveCustomNodeGroupFromDialog(
                     existing: ctx.existing,
                     name: name,
-                    type: type,
+                    type: .selector,
                     matchMode: matchMode,
                     keywords: keywords,
                     excludeKeywords: excludes,
