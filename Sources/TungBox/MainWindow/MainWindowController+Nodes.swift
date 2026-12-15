@@ -176,34 +176,75 @@ extension MainWindowController {
         }
         let sortedGroups = mainGroups.sorted { groupSortRank($0) < groupSortRank($1) }
 
-        var cards: [NSView] = sortedGroups.map { nodeGroupCard(group: $0, nodeByTag: nodeByTag) }
-        cards.append(contentsOf: inactiveCustomGroups.map { inactiveCustomGroupCard(group: $0) })
+        let customTagSet = Set(customNodeGroups.map(\.name))
+        let primaryGroupTag = activePrimaryProxyGroupTag()
+        let totalMainCardCount = sortedGroups.count + inactiveCustomGroups.count
 
-        for i in stride(from: 0, to: cards.count, by: 2) {
-            let first = cards[i]
-            let second: NSView
-            if i + 1 < cards.count {
-                second = cards[i + 1]
+        if totalMainCardCount == 1 {
+            let singleCard: NSView
+            if let onlyGroup = sortedGroups.first {
+                singleCard = nodeGroupCard(group: onlyGroup, nodeByTag: nodeByTag, tileColumns: 4)
             } else {
-                second = NSView()
-                second.translatesAutoresizingMaskIntoConstraints = false
+                singleCard = inactiveCustomGroupCard(group: inactiveCustomGroups[0])
             }
-
-            let rowStack = NSStackView(views: [first, second])
-            rowStack.orientation = .horizontal
-            rowStack.spacing = 16
-            rowStack.distribution = .fillEqually
-            rowStack.alignment = .top
-            rowStack.translatesAutoresizingMaskIntoConstraints = false
-
-            if i + 1 < cards.count {
-                first.heightAnchor.constraint(equalTo: second.heightAnchor).isActive = true
-            }
-
-            nodeGroupsStack.addArrangedSubview(rowStack)
+            nodeGroupsStack.addArrangedSubview(singleCard)
             NSLayoutConstraint.activate([
-                rowStack.leadingAnchor.constraint(equalTo: nodeGroupsStack.leadingAnchor),
-                rowStack.trailingAnchor.constraint(equalTo: nodeGroupsStack.trailingAnchor)
+                singleCard.leadingAnchor.constraint(equalTo: nodeGroupsStack.leadingAnchor),
+                singleCard.trailingAnchor.constraint(equalTo: nodeGroupsStack.trailingAnchor)
+            ])
+        } else if totalMainCardCount >= 2 {
+            var cardEntries: [(view: NSView, weight: Int)] = sortedGroups.map { group in
+                let rawMembers = group.members.isEmpty ? nodes.map(\.tag) : group.members
+                let visibleCount = (group.tag == primaryGroupTag)
+                    ? rawMembers.filter { !customTagSet.contains($0) }.count
+                    : rawMembers.count
+                let rows = max(1, (visibleCount + 1) / 2)
+                return (nodeGroupCard(group: group, nodeByTag: nodeByTag, tileColumns: 2), rows + 2)
+            }
+            cardEntries.append(contentsOf: inactiveCustomGroups.map { (inactiveCustomGroupCard(group: $0), 3) })
+
+            let leftColumn = NSStackView()
+            leftColumn.orientation = .vertical
+            leftColumn.spacing = 16
+            leftColumn.alignment = .leading
+            leftColumn.translatesAutoresizingMaskIntoConstraints = false
+
+            let rightColumn = NSStackView()
+            rightColumn.orientation = .vertical
+            rightColumn.spacing = 16
+            rightColumn.alignment = .leading
+            rightColumn.translatesAutoresizingMaskIntoConstraints = false
+
+            var leftWeight = 0
+            var rightWeight = 0
+            for entry in cardEntries {
+                let targetColumn: NSStackView
+                if leftWeight <= rightWeight {
+                    targetColumn = leftColumn
+                    leftWeight += entry.weight
+                } else {
+                    targetColumn = rightColumn
+                    rightWeight += entry.weight
+                }
+                targetColumn.addArrangedSubview(entry.view)
+                NSLayoutConstraint.activate([
+                    entry.view.leadingAnchor.constraint(equalTo: targetColumn.leadingAnchor),
+                    entry.view.trailingAnchor.constraint(equalTo: targetColumn.trailingAnchor)
+                ])
+            }
+
+            let columnsStack = NSStackView(views: [leftColumn, rightColumn])
+            columnsStack.orientation = .horizontal
+            columnsStack.spacing = 16
+            columnsStack.distribution = .fillEqually
+            columnsStack.alignment = .top
+            columnsStack.translatesAutoresizingMaskIntoConstraints = false
+
+            nodeGroupsStack.addArrangedSubview(columnsStack)
+            NSLayoutConstraint.activate([
+                columnsStack.leadingAnchor.constraint(equalTo: nodeGroupsStack.leadingAnchor),
+                columnsStack.trailingAnchor.constraint(equalTo: nodeGroupsStack.trailingAnchor),
+                leftColumn.widthAnchor.constraint(equalTo: rightColumn.widthAnchor)
             ])
         }
 
@@ -364,7 +405,7 @@ extension MainWindowController {
         return nodeGroups.first(where: { $0.tag == groupTag })?.current ?? ""
     }
 
-    func nodeGroupCard(group: NodeGroupInfo, nodeByTag: [String: NodeInfo]) -> NSView {
+    func nodeGroupCard(group: NodeGroupInfo, nodeByTag: [String: NodeInfo], tileColumns: Int = 2) -> NSView {
         let card = MD3Panel()
         card.type = .elevated
         card.translatesAutoresizingMaskIntoConstraints = false
@@ -461,23 +502,35 @@ extension MainWindowController {
         grid.orientation = .vertical
         grid.spacing = 8
         grid.alignment = .leading
+        grid.setContentHuggingPriority(.required, for: .vertical)
         grid.translatesAutoresizingMaskIntoConstraints = false
 
+        let columns = max(1, tileColumns)
         var rowViews: [[NSView]] = []
         let members = displayMembers
-        for pair in stride(from: 0, to: members.count, by: 2) {
-            let first = nodeTile(group: group, nodeTag: members[pair], node: nodeByTag[members[pair]], isGroupActive: isGroupActiveAsPrimary)
-            let second: NSView
-            if pair + 1 < members.count {
-                second = nodeTile(group: group, nodeTag: members[pair + 1], node: nodeByTag[members[pair + 1]], isGroupActive: isGroupActiveAsPrimary)
-            } else {
-                second = NSView()
-                second.translatesAutoresizingMaskIntoConstraints = false
+        for rowStart in stride(from: 0, to: members.count, by: columns) {
+            var row: [NSView] = []
+            for offset in 0..<columns {
+                let idx = rowStart + offset
+                if idx < members.count {
+                    let tag = members[idx]
+                    row.append(nodeTile(group: group, nodeTag: tag, node: nodeByTag[tag], isGroupActive: isGroupActiveAsPrimary))
+                } else {
+                    let spacer = NSView()
+                    spacer.translatesAutoresizingMaskIntoConstraints = false
+                    row.append(spacer)
+                }
             }
-            rowViews.append([first, second])
+            rowViews.append(row)
         }
         if rowViews.isEmpty {
-            rowViews = [[nodeTile(group: group, nodeTag: group.current, node: nodeByTag[group.current], isGroupActive: isGroupActiveAsPrimary), NSView()]]
+            var fallbackRow: [NSView] = [nodeTile(group: group, nodeTag: group.current, node: nodeByTag[group.current], isGroupActive: isGroupActiveAsPrimary)]
+            for _ in 1..<columns {
+                let spacer = NSView()
+                spacer.translatesAutoresizingMaskIntoConstraints = false
+                fallbackRow.append(spacer)
+            }
+            rowViews = [fallbackRow]
         }
         for row in rowViews {
             let rowStack = NSStackView(views: row)
@@ -490,9 +543,11 @@ extension MainWindowController {
             rowStack.leadingAnchor.constraint(equalTo: grid.leadingAnchor).isActive = true
             rowStack.trailingAnchor.constraint(equalTo: grid.trailingAnchor).isActive = true
             // 硬约束等宽：fillEqually 在 cell 有 intrinsicContentSize 差时会被
-            // 内容强度推到不等宽。显式同宽约束确保 2 列宽度永远一致。
-            if row.count == 2 {
-                row[0].widthAnchor.constraint(equalTo: row[1].widthAnchor).isActive = true
+            // 内容强度推到不等宽。显式同宽约束确保各列宽度永远一致。
+            if let first = row.first {
+                for other in row.dropFirst() {
+                    other.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true
+                }
             }
         }
 
