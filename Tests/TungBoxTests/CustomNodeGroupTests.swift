@@ -374,6 +374,61 @@ final class CustomNodeGroupTests: XCTestCase {
         XCTAssertEqual(parsed, ["HK\\s*\\d{1,3}", "(US|美国)(?!.*倍率)"])
     }
 
+    func testAutoRegexDetectionAndMatchingWithoutCheckbox() throws {
+        XCTAssertFalse(NodeGroupProjector.isRegexPattern("美国"))
+        XCTAssertFalse(NodeGroupProjector.isRegexPattern("HK-01"))
+        XCTAssertFalse(NodeGroupProjector.isRegexPattern("1.5x"))
+        XCTAssertTrue(NodeGroupProjector.isRegexPattern("HK|香港"))
+        XCTAssertTrue(NodeGroupProjector.isRegexPattern("(HK|香港)(?!.*倍率)"))
+        XCTAssertTrue(NodeGroupProjector.isRegexPattern(#"HK\s*\d{1,3}"#))
+        XCTAssertTrue(NodeGroupProjector.isRegexPattern("/香港 01/"))
+
+        // parseAutoPatterns preserves {1,3} commas while splitting plain comma-separated keywords.
+        XCTAssertEqual(NodeGroupProjector.parseAutoPatterns("美国, US, HK|香港"), ["美国", "US", "HK|香港"])
+        XCTAssertEqual(NodeGroupProjector.parseAutoPatterns(#"HK\s*\d{1,3}"#), [#"HK\s*\d{1,3}"#])
+
+        let nodeTags = [
+            "🇭🇰 香港 01",
+            "🇭🇰 HK 02 倍率",
+            "🇭🇰 HK 12",
+            "🇺🇸 US 01"
+        ]
+        // Even with useRegex == false, regex syntax is auto-detected and applied.
+        let autoGroup = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "🇭🇰 自动正则",
+            keywords: ["(HK|香港)(?!.*倍率)"],
+            useRegex: false
+        )
+        XCTAssertTrue(NodeGroupProjector.usesRegexMatching(autoGroup))
+        XCTAssertNoThrow(try NodeGroupProjector.validate(autoGroup, existing: [], nodeTags: nodeTags))
+        XCTAssertEqual(
+            try NodeGroupProjector.matchingNodeTagsOrThrow(for: autoGroup, in: nodeTags),
+            ["🇭🇰 香港 01", "🇭🇰 HK 12"]
+        )
+
+        // Explicit /.../ wrapper also matches via regex.
+        let slashGroup = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "斜杠正则",
+            keywords: ["/香港 01/"],
+            useRegex: false
+        )
+        XCTAssertEqual(
+            try NodeGroupProjector.matchingNodeTagsOrThrow(for: slashGroup, in: nodeTags),
+            ["🇭🇰 香港 01"]
+        )
+
+        // Invalid auto-detected regex is rejected during validation.
+        let badAuto = CustomNodeGroup(
+            subscriptionID: subscriptionID,
+            name: "坏自动正则",
+            keywords: ["[unclosed"],
+            useRegex: false
+        )
+        XCTAssertThrowsError(try NodeGroupProjector.validate(badAuto, existing: [], nodeTags: nodeTags))
+    }
+
     func testRegexMatchingAndValidation() throws {
         let nodeTags = [
             "🇭🇰 香港 01",

@@ -119,10 +119,78 @@ enum NodeGroupProjector {
         return result
     }
 
+    /// Detects whether a single user-entered pattern contains regex syntax (or explicit `/.../` delimiters).
+    static func isRegexPattern(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.hasPrefix("/"), (trimmed.hasSuffix("/") && trimmed.count >= 2) || (trimmed.hasSuffix("/i") && trimmed.count >= 3) {
+            return true
+        }
+        let markers = ["|", "^", "$", "(?", ".*", ".+", ".?", "[", "]", "\\d", "\\D", "\\w", "\\W", "\\s", "\\S", "\\b", "\\B"]
+        if markers.contains(where: { trimmed.contains($0) }) {
+            return true
+        }
+        if trimmed.range(of: #"\{\d+(,\d*)?\}"#, options: .regularExpression) != nil {
+            return true
+        }
+        return false
+    }
+
+    /// Strips optional `/.../` or `/.../i` delimiters from a regex pattern.
+    static func unwrapRegexPattern(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("/"), trimmed.hasSuffix("/i"), trimmed.count >= 3 {
+            return String(trimmed.dropFirst().dropLast(2))
+        }
+        if trimmed.hasPrefix("/"), trimmed.hasSuffix("/"), trimmed.count >= 2 {
+            return String(trimmed.dropFirst().dropLast())
+        }
+        return trimmed
+    }
+
+    /// Parses include/exclude input with automatic regex awareness.
+    /// Lines wrapped in `/.../` or containing `{m,n}` quantifiers are kept intact so
+    /// commas inside regex quantifiers are preserved; plain keyword lines split on commas/semicolons.
+    static func parseAutoPatterns(_ raw: String) -> [String] {
+        let commaSeparators = CharacterSet(charactersIn: ",，;；")
+        var seen = Set<String>()
+        var result: [String] = []
+
+        for line in raw.components(separatedBy: .newlines) {
+            let trimmedLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedLine.isEmpty else { continue }
+            let keepWholeLine = (trimmedLine.hasPrefix("/") && (trimmedLine.hasSuffix("/") || trimmedLine.hasSuffix("/i")))
+                || trimmedLine.range(of: #"\{\d+,\d*\}"#, options: .regularExpression) != nil
+            if keepWholeLine {
+                let key = isRegexPattern(trimmedLine) ? trimmedLine : trimmedLine.lowercased()
+                if seen.insert(key).inserted {
+                    result.append(trimmedLine)
+                }
+            } else {
+                for piece in trimmedLine.components(separatedBy: commaSeparators) {
+                    let trimmed = piece.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { continue }
+                    let key = isRegexPattern(trimmed) ? trimmed : trimmed.lowercased()
+                    if seen.insert(key).inserted {
+                        result.append(trimmed)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /// Returns true if any include or exclude pattern on `group` uses regex matching.
+    static func usesRegexMatching(_ group: CustomNodeGroup) -> Bool {
+        if group.useRegex { return true }
+        return group.keywords.contains(where: isRegexPattern)
+            || group.excludeKeywords.contains(where: isRegexPattern)
+    }
+
     /// Parses include/exclude patterns. In regex mode, commas (e.g. `{1,3}`) are preserved
     /// and patterns are split only by newlines.
     static func parsePatterns(_ raw: String, useRegex: Bool) -> [String] {
-        guard useRegex else { return parseKeywords(raw) }
+        guard useRegex else { return parseAutoPatterns(raw) }
         var seen = Set<String>()
         var result: [String] = []
         for piece in raw.components(separatedBy: .newlines) {
@@ -137,8 +205,9 @@ enum NodeGroupProjector {
 
     static func compileRegexes(_ patterns: [String]) throws -> [NSRegularExpression] {
         try patterns.map { pattern in
+            let body = unwrapRegexPattern(pattern)
             do {
-                return try NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+                return try NSRegularExpression(pattern: body, options: [.caseInsensitive])
             } catch {
                 throw NSError.user("正则表达式无效「\(pattern)」：\(error.localizedDescription)")
             }
@@ -184,15 +253,15 @@ enum NodeGroupProjector {
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .filter { !$0.isEmpty }
             guard !validKeywords.isEmpty else {
-                throw NSError.user(group.useRegex ? "请填写包含正则表达式" : "请至少填写一个包含关键词")
+                throw NSError.user("请填写包含关键词或正则")
             }
-            if group.useRegex {
-                _ = try compileRegexes(validKeywords)
-                let validExcludes = group.excludeKeywords
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                _ = try compileRegexes(validExcludes)
-            }
+            let validExcludes = group.excludeKeywords
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let regexIncludes = group.useRegex ? validKeywords : validKeywords.filter(isRegexPattern)
+            let regexExcludes = group.useRegex ? validExcludes : validExcludes.filter(isRegexPattern)
+            _ = try compileRegexes(regexIncludes)
+            _ = try compileRegexes(regexExcludes)
         case .manual:
             let validNodes = group.manualNodes
                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -207,36 +276,46 @@ enum NodeGroupProjector {
     static func matchingNodeTagsOrThrow(for group: CustomNodeGroup, in nodeTags: [String]) throws -> [String] {
         switch group.matchMode {
         case .keyword:
-            if group.useRegex {
-                let includePatterns = group.keywords
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                guard !includePatterns.isEmpty else { return [] }
-                let excludePatterns = group.excludeKeywords
-                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    .filter { !$0.isEmpty }
-                let includeRegexes = try compileRegexes(includePatterns)
-                let excludeRegexes = try compileRegexes(excludePatterns)
-                return nodeTags.filter { tag in
-                    let range = NSRange(tag.startIndex..<tag.endIndex, in: tag)
-                    let hitInclude = includeRegexes.contains { $0.firstMatch(in: tag, options: [], range: range) != nil }
-                    guard hitInclude else { return false }
-                    let hitExclude = excludeRegexes.contains { $0.firstMatch(in: tag, options: [], range: range) != nil }
-                    return !hitExclude
+            let rawIncludes = group.keywords
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard !rawIncludes.isEmpty else { return [] }
+            let rawExcludes = group.excludeKeywords
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+
+            enum Matcher {
+                case substring(String)
+                case regex(NSRegularExpression)
+
+                func matches(_ tag: String, lowercased: String) -> Bool {
+                    switch self {
+                    case .substring(let needle):
+                        return lowercased.contains(needle)
+                    case .regex(let expr):
+                        let range = NSRange(tag.startIndex..<tag.endIndex, in: tag)
+                        return expr.firstMatch(in: tag, options: [], range: range) != nil
+                    }
                 }
             }
-            let includes = group.keywords
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { !$0.isEmpty }
-            guard !includes.isEmpty else { return [] }
-            let excludes = group.excludeKeywords
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-                .filter { !$0.isEmpty }
+
+            func buildMatchers(_ patterns: [String]) throws -> [Matcher] {
+                try patterns.map { pattern in
+                    if group.useRegex || isRegexPattern(pattern) {
+                        let expr = try compileRegexes([pattern])[0]
+                        return .regex(expr)
+                    }
+                    return .substring(pattern.lowercased())
+                }
+            }
+
+            let includeMatchers = try buildMatchers(rawIncludes)
+            let excludeMatchers = try buildMatchers(rawExcludes)
             return nodeTags.filter { tag in
                 let lower = tag.lowercased()
-                let hitInclude = includes.contains { lower.contains($0) }
+                let hitInclude = includeMatchers.contains { $0.matches(tag, lowercased: lower) }
                 guard hitInclude else { return false }
-                let hitExclude = excludes.contains { lower.contains($0) }
+                let hitExclude = excludeMatchers.contains { $0.matches(tag, lowercased: lower) }
                 return !hitExclude
             }
         case .manual:

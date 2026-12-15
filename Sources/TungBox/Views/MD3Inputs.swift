@@ -487,6 +487,8 @@ final class MD3Checkbox: NSControl, MD3Themeable {
         boxView.addSubview(checkIcon)
 
         labelField.font = .systemFont(ofSize: 13)
+        labelField.lineBreakMode = .byTruncatingTail
+        labelField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         labelField.translatesAutoresizingMaskIntoConstraints = false
         addSubview(labelField)
 

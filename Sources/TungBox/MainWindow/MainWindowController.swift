@@ -26,6 +26,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     /// User-defined node groups for the current subscription (loaded from disk).
     var customNodeGroups: [CustomNodeGroup] = []
     var customNodeGroupDialogContext: CustomNodeGroupDialogContext?
+    var isAutoGroupExpanded = false
     var pendingRuleProjection: (UUID, [[String: Any]])?
     var ruleSetApplyStatus = "已保存，待应用"
     var isApplyingRuleSets = false

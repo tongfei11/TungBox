@@ -5,20 +5,21 @@ import Foundation
 final class CustomNodeGroupDialogContext {
     let existing: CustomNodeGroup?
     let nameField: MD3TextField
-    let presetPopup: MD3PopUpButton
     let matchModeControl: MD3SegmentedControl
     let keywordsField: MD3TextField
     let excludeField: MD3TextField
-    let regexCheckbox: MD3Checkbox
     let previewLabel: NSTextField
     let keywordContainer: NSView
     let manualContainer: NSView
     let manualCountLabel: NSTextField
     let manualCheckboxes: [(tag: String, checkbox: MD3Checkbox)]
     let modeSlotStack: NSStackView
+    var regexHelpPopover: NSPopover?
     var observers: [NSObjectProtocol] = []
 
     func cleanupObservers() {
+        regexHelpPopover?.close()
+        regexHelpPopover = nil
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -28,11 +29,9 @@ final class CustomNodeGroupDialogContext {
     init(
         existing: CustomNodeGroup?,
         nameField: MD3TextField,
-        presetPopup: MD3PopUpButton,
         matchModeControl: MD3SegmentedControl,
         keywordsField: MD3TextField,
         excludeField: MD3TextField,
-        regexCheckbox: MD3Checkbox,
         previewLabel: NSTextField,
         keywordContainer: NSView,
         manualContainer: NSView,
@@ -42,11 +41,9 @@ final class CustomNodeGroupDialogContext {
     ) {
         self.existing = existing
         self.nameField = nameField
-        self.presetPopup = presetPopup
         self.matchModeControl = matchModeControl
         self.keywordsField = keywordsField
         self.excludeField = excludeField
-        self.regexCheckbox = regexCheckbox
         self.previewLabel = previewLabel
         self.keywordContainer = keywordContainer
         self.manualContainer = manualContainer
@@ -175,51 +172,73 @@ extension MainWindowController {
             return label
         }
 
-        let presetPopup = MD3PopUpButton()
-        presetPopup.translatesAutoresizingMaskIntoConstraints = false
-        presetPopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        presetPopup.addItem(withTitle: "选择常见国家/地区模板快速填充…")
-        for preset in CountryFlagHelper.regionPresets {
-            presetPopup.addItem(withTitle: "\(preset.name)  (\(preset.keywords.prefix(3).joined(separator: ", ")))")
-        }
-        presetPopup.target = self
-        presetPopup.action = #selector(customNodeGroupPresetSelected(_:))
-
         let nameField = MD3TextField()
         nameField.stringValue = existing?.name ?? ""
-        nameField.placeholderString = "例如 🇺🇸 美国 / 🇯🇵 日本 / AI 专用"
+        nameField.placeholderString = "例如 美国 / 日本 / AI 专用"
         nameField.translatesAutoresizingMaskIntoConstraints = false
         nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
 
         let matchModeControl = MD3SegmentedControl()
-        matchModeControl.items = ["关键词自动匹配", "手动勾选节点"]
+        matchModeControl.items = ["关键词 / 正则", "手动勾选"]
         matchModeControl.selectedSegment = (existing?.matchMode == .manual) ? 1 : 0
         matchModeControl.target = self
         matchModeControl.action = #selector(customNodeGroupMatchModeChanged)
         matchModeControl.translatesAutoresizingMaskIntoConstraints = false
         matchModeControl.heightAnchor.constraint(equalToConstant: 34).isActive = true
 
-        // Keyword mode fields
-        let initialUseRegex = existing?.useRegex ?? false
+        // Keyword / auto-regex mode fields
+        let formatStoredPatterns: ([String], Bool) -> String = { list, legacyRegex in
+            guard !list.isEmpty else { return "" }
+            if legacyRegex || list.contains(where: { $0.contains(",") }) {
+                return list.joined(separator: "\n")
+            }
+            return list.joined(separator: ", ")
+        }
         let keywordsField = MD3TextField()
-        keywordsField.stringValue = existing.map { $0.useRegex ? $0.keywords.joined(separator: "\n") : $0.keywords.joined(separator: ", ") } ?? ""
+        keywordsField.stringValue = existing.map { formatStoredPatterns($0.keywords, $0.useRegex) } ?? ""
+        keywordsField.placeholderString = "美国, US 或 (HK|香港)(?!.*倍率)"
         keywordsField.translatesAutoresizingMaskIntoConstraints = false
         keywordsField.heightAnchor.constraint(equalToConstant: 36).isActive = true
         keywordsField.target = self
         keywordsField.action = #selector(customNodeGroupKeywordsChanged)
 
         let excludeField = MD3TextField()
-        excludeField.stringValue = existing.map { $0.useRegex ? $0.excludeKeywords.joined(separator: "\n") : $0.excludeKeywords.joined(separator: ", ") } ?? ""
+        excludeField.stringValue = existing.map { formatStoredPatterns($0.excludeKeywords, $0.useRegex) } ?? ""
+        excludeField.placeholderString = "倍率, 家宽 或 (倍率|官网)"
         excludeField.translatesAutoresizingMaskIntoConstraints = false
         excludeField.heightAnchor.constraint(equalToConstant: 36).isActive = true
         excludeField.target = self
         excludeField.action = #selector(customNodeGroupKeywordsChanged)
 
-        let regexCheckbox = MD3Checkbox()
-        regexCheckbox.title = "使用正则表达式匹配（不区分大小写）"
-        regexCheckbox.isChecked = initialUseRegex
-        regexCheckbox.target = self
-        regexCheckbox.action = #selector(customNodeGroupRegexToggled)
+        let regexHelpButton = NSButton()
+        regexHelpButton.isBordered = false
+        regexHelpButton.bezelStyle = .inline
+        regexHelpButton.toolTip = "查看正则使用说明"
+        if let icon = NSImage(systemSymbolName: "exclamationmark.circle", accessibilityDescription: "正则说明") {
+            icon.isTemplate = true
+            regexHelpButton.image = icon
+            regexHelpButton.imagePosition = .imageOnly
+            regexHelpButton.contentTintColor = MD3.onSurfaceVariant
+            registerThemeObserver { [weak regexHelpButton] in
+                regexHelpButton?.contentTintColor = MD3.onSurfaceVariant
+            }
+        } else {
+            regexHelpButton.title = "!"
+            regexHelpButton.font = .systemFont(ofSize: 12, weight: .bold)
+        }
+        regexHelpButton.target = self
+        regexHelpButton.action = #selector(showCustomNodeGroupRegexHelp(_:))
+        regexHelpButton.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            regexHelpButton.widthAnchor.constraint(equalToConstant: 18),
+            regexHelpButton.heightAnchor.constraint(equalToConstant: 18)
+        ])
+
+        let includeHeader = NSStackView(views: [sectionLabel("包含"), regexHelpButton])
+        includeHeader.orientation = .horizontal
+        includeHeader.alignment = .centerY
+        includeHeader.spacing = 4
+        includeHeader.translatesAutoresizingMaskIntoConstraints = false
 
         let previewLabel = NSTextField(labelWithString: "")
         previewLabel.font = .systemFont(ofSize: 11.5)
@@ -229,17 +248,10 @@ extension MainWindowController {
         previewLabel.translatesAutoresizingMaskIntoConstraints = false
         registerThemeObserver { [weak previewLabel] in previewLabel?.textColor = MD3.onSurfaceVariant }
 
-        let keywordHint = NSTextField(labelWithString: "刷新订阅（含定时刷新）时会自动按规则重新匹配最新节点。")
-        keywordHint.font = .systemFont(ofSize: 11)
-        keywordHint.textColor = MD3.onSurfaceVariant
-        keywordHint.translatesAutoresizingMaskIntoConstraints = false
-
         let keywordStack = NSStackView(views: [
-            sectionLabel("包含关键词 / 正则"), keywordsField,
-            sectionLabel("排除关键词 / 正则（可选）"), excludeField,
-            regexCheckbox,
-            previewLabel,
-            keywordHint
+            includeHeader, keywordsField,
+            sectionLabel("排除（可选）"), excludeField,
+            previewLabel
         ])
         keywordStack.orientation = .vertical
         keywordStack.alignment = .leading
@@ -259,23 +271,51 @@ extension MainWindowController {
             previewLabel.widthAnchor.constraint(equalTo: keywordStack.widthAnchor)
         ])
 
-        // Manual mode checklist
+        // Manual mode 2-column checklist
         let selectedManualSet = Set(existing?.manualNodes ?? [])
         let manualListStack = NSStackView()
         manualListStack.orientation = .vertical
         manualListStack.alignment = .leading
-        manualListStack.spacing = 4
+        manualListStack.spacing = 6
         manualListStack.translatesAutoresizingMaskIntoConstraints = false
 
         var manualCheckboxes: [(tag: String, checkbox: MD3Checkbox)] = []
-        for node in nodes {
-            let cb = MD3Checkbox()
-            cb.title = node.tag
-            cb.isChecked = selectedManualSet.contains(node.tag)
-            cb.target = self
-            cb.action = #selector(customNodeGroupManualCheckboxToggled)
-            manualListStack.addArrangedSubview(cb)
-            manualCheckboxes.append((node.tag, cb))
+        for idx in stride(from: 0, to: nodes.count, by: 2) {
+            let firstNode = nodes[idx]
+            let firstCB = MD3Checkbox()
+            firstCB.title = firstNode.tag
+            firstCB.isChecked = selectedManualSet.contains(firstNode.tag)
+            firstCB.target = self
+            firstCB.action = #selector(customNodeGroupManualCheckboxToggled)
+            manualCheckboxes.append((firstNode.tag, firstCB))
+
+            let secondView: NSView
+            if idx + 1 < nodes.count {
+                let secondNode = nodes[idx + 1]
+                let secondCB = MD3Checkbox()
+                secondCB.title = secondNode.tag
+                secondCB.isChecked = selectedManualSet.contains(secondNode.tag)
+                secondCB.target = self
+                secondCB.action = #selector(customNodeGroupManualCheckboxToggled)
+                manualCheckboxes.append((secondNode.tag, secondCB))
+                secondView = secondCB
+            } else {
+                let placeholder = NSView()
+                placeholder.translatesAutoresizingMaskIntoConstraints = false
+                secondView = placeholder
+            }
+
+            let rowStack = NSStackView(views: [firstCB, secondView])
+            rowStack.orientation = .horizontal
+            rowStack.alignment = .centerY
+            rowStack.distribution = .fillEqually
+            rowStack.spacing = 8
+            rowStack.translatesAutoresizingMaskIntoConstraints = false
+            manualListStack.addArrangedSubview(rowStack)
+            NSLayoutConstraint.activate([
+                rowStack.leadingAnchor.constraint(equalTo: manualListStack.leadingAnchor),
+                rowStack.trailingAnchor.constraint(equalTo: manualListStack.trailingAnchor)
+            ])
         }
         if manualCheckboxes.isEmpty {
             let empty = NSTextField(labelWithString: "当前配置没有可选节点")
@@ -288,8 +328,8 @@ extension MainWindowController {
         manualDoc.translatesAutoresizingMaskIntoConstraints = false
         manualDoc.addSubview(manualListStack)
         NSLayoutConstraint.activate([
-            manualListStack.leadingAnchor.constraint(equalTo: manualDoc.leadingAnchor, constant: 8),
-            manualListStack.trailingAnchor.constraint(equalTo: manualDoc.trailingAnchor, constant: -8),
+            manualListStack.leadingAnchor.constraint(equalTo: manualDoc.leadingAnchor, constant: 10),
+            manualListStack.trailingAnchor.constraint(equalTo: manualDoc.trailingAnchor, constant: -10),
             manualListStack.topAnchor.constraint(equalTo: manualDoc.topAnchor, constant: 8),
             manualListStack.bottomAnchor.constraint(lessThanOrEqualTo: manualDoc.bottomAnchor, constant: -8)
         ])
@@ -304,14 +344,14 @@ extension MainWindowController {
         manualScroll.layer?.borderColor = MD3.outlineVariant.cgColor
         manualScroll.documentView = manualDoc
         manualDoc.widthAnchor.constraint(equalTo: manualScroll.contentView.widthAnchor).isActive = true
-        manualScroll.heightAnchor.constraint(equalToConstant: 150).isActive = true
+        manualScroll.heightAnchor.constraint(equalToConstant: 180).isActive = true
 
         let manualCountLabel = NSTextField(labelWithString: "")
         manualCountLabel.font = .systemFont(ofSize: 11.5)
         manualCountLabel.textColor = MD3.onSurfaceVariant
         manualCountLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        let manualStack = NSStackView(views: [sectionLabel("勾选节点"), manualScroll, manualCountLabel])
+        let manualStack = NSStackView(views: [sectionLabel("选择节点"), manualScroll, manualCountLabel])
         manualStack.orientation = .vertical
         manualStack.alignment = .leading
         manualStack.spacing = 6
@@ -337,11 +377,9 @@ extension MainWindowController {
         let ctx = CustomNodeGroupDialogContext(
             existing: existing,
             nameField: nameField,
-            presetPopup: presetPopup,
             matchModeControl: matchModeControl,
             keywordsField: keywordsField,
             excludeField: excludeField,
-            regexCheckbox: regexCheckbox,
             previewLabel: previewLabel,
             keywordContainer: keywordContainer,
             manualContainer: manualContainer,
@@ -350,16 +388,14 @@ extension MainWindowController {
             modeSlotStack: modeSlotStack
         )
         customNodeGroupDialogContext = ctx
-        updateCustomNodeGroupFieldPlaceholders()
 
         let activeModeView = (existing?.matchMode == .manual) ? manualContainer : keywordContainer
         modeSlotStack.addArrangedSubview(activeModeView)
         activeModeView.widthAnchor.constraint(equalTo: modeSlotStack.widthAnchor).isActive = true
 
         let stack = NSStackView(views: [
-            sectionLabel("快速模板（可选）"), presetPopup,
-            sectionLabel("分组名称"), nameField,
-            sectionLabel("节点匹配方式"), matchModeControl,
+            sectionLabel("名称"), nameField,
+            sectionLabel("匹配方式"), matchModeControl,
             modeSlotStack
         ])
         stack.orientation = .vertical
@@ -375,8 +411,6 @@ extension MainWindowController {
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             stack.topAnchor.constraint(equalTo: container.topAnchor),
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            container.widthAnchor.constraint(equalToConstant: 460),
-            presetPopup.widthAnchor.constraint(equalTo: stack.widthAnchor),
             nameField.widthAnchor.constraint(equalTo: stack.widthAnchor),
             matchModeControl.widthAnchor.constraint(equalTo: stack.widthAnchor),
             modeSlotStack.widthAnchor.constraint(equalTo: stack.widthAnchor)
@@ -403,10 +437,8 @@ extension MainWindowController {
         updateCustomNodeGroupManualCount()
 
         let dialog = showMD3Dialog(
-            title: isEditing ? "编辑节点组" : "新建自定义节点组",
-            message: isEditing
-                ? "修改后点击保存即可更新并重新生成配置。"
-                : "自定义节点组支持组内自动选择或手动切换单个节点，可在节点页直接选用或在规则分流中引用。",
+            title: isEditing ? "编辑节点组" : "新建节点组",
+            message: "按关键词、正则或手动筛选节点",
             customView: container,
             confirmTitle: isEditing ? "保存" : "创建"
         )
@@ -416,9 +448,8 @@ extension MainWindowController {
             guard let self, let ctx = self.customNodeGroupDialogContext else { return }
             let name = ctx.nameField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
             let matchMode: NodeGroupMatchMode = ctx.matchModeControl.selectedSegment == 1 ? .manual : .keyword
-            let useRegex = matchMode == .keyword && ctx.regexCheckbox.isChecked
-            let keywords = NodeGroupProjector.parsePatterns(ctx.keywordsField.stringValue, useRegex: useRegex)
-            let excludes = NodeGroupProjector.parsePatterns(ctx.excludeField.stringValue, useRegex: useRegex)
+            let keywords = NodeGroupProjector.parseAutoPatterns(ctx.keywordsField.stringValue)
+            let excludes = NodeGroupProjector.parseAutoPatterns(ctx.excludeField.stringValue)
             let manualNodes = ctx.manualCheckboxes.filter { $0.checkbox.isChecked }.map(\.tag)
 
             Task { @MainActor in
@@ -429,7 +460,7 @@ extension MainWindowController {
                     matchMode: matchMode,
                     keywords: keywords,
                     excludeKeywords: excludes,
-                    useRegex: useRegex,
+                    useRegex: false,
                     manualNodes: manualNodes
                 )
                 if ok {
@@ -446,44 +477,51 @@ extension MainWindowController {
         }
     }
 
-    @objc private func customNodeGroupPresetSelected(_ sender: MD3PopUpButton) {
+    @objc private func showCustomNodeGroupRegexHelp(_ sender: NSButton) {
         guard let ctx = customNodeGroupDialogContext else { return }
-        let idx = sender.indexOfSelectedItem - 1
-        guard CountryFlagHelper.regionPresets.indices.contains(idx) else { return }
-        let preset = CountryFlagHelper.regionPresets[idx]
-        ctx.nameField.stringValue = preset.name
-        if ctx.regexCheckbox.isChecked {
-            ctx.keywordsField.stringValue = preset.keywords
-                .map(NSRegularExpression.escapedPattern(for:))
-                .joined(separator: "|")
-        } else {
-            ctx.keywordsField.stringValue = preset.keywords.joined(separator: ", ")
+        if let existingPopover = ctx.regexHelpPopover, existingPopover.isShown {
+            existingPopover.close()
+            ctx.regexHelpPopover = nil
+            return
         }
-        if ctx.matchModeControl.selectedSegment != 0 {
-            ctx.matchModeControl.selectedSegment = 0
-            customNodeGroupMatchModeChanged()
-        }
-        updateCustomNodeGroupPreview()
-    }
+        let helpText = """
+        自动识别关键词与正则（不区分大小写）
 
-    @objc private func customNodeGroupRegexToggled() {
-        updateCustomNodeGroupFieldPlaceholders()
-        updateCustomNodeGroupPreview()
-    }
+        • 关键词：逗号分隔，如 美国, US
+        • 或匹配：HK|香港
+        • 排除词：(HK|香港)(?!.*倍率)
+        • 开头/编号：^🇯🇵.*0[1-3]、US\\s*\\d{1,2}
+        • 强制正则：用 /.../ 包裹，如 /香港 01/
+        """
+        let label = NSTextField(wrappingLabelWithString: helpText)
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = MD3.onSurface
+        label.isSelectable = true
+        label.translatesAutoresizingMaskIntoConstraints = false
 
-    private func updateCustomNodeGroupFieldPlaceholders() {
-        guard let ctx = customNodeGroupDialogContext else { return }
-        if ctx.regexCheckbox.isChecked {
-            ctx.keywordsField.placeholderString = "输入正则表达式，如 (HK|香港)(?!.*倍率)"
-            ctx.excludeField.placeholderString = "可选，排除匹配此正则的节点，如 (倍率|过期|官网)"
-        } else {
-            ctx.keywordsField.placeholderString = "用逗号分隔，如 美国, US, United States"
-            ctx.excludeField.placeholderString = "可选，排除包含这些词的节点，如 倍率, 家宽"
-        }
+        let contentView = NSView()
+        contentView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(label)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 14),
+            label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -14),
+            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+            label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
+            contentView.widthAnchor.constraint(equalToConstant: 290)
+        ])
+
+        let vc = NSViewController()
+        vc.view = contentView
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = vc
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxX)
+        ctx.regexHelpPopover = popover
     }
 
     @objc private func customNodeGroupMatchModeChanged() {
         guard let ctx = customNodeGroupDialogContext else { return }
+        ctx.regexHelpPopover?.close()
         let showManual = ctx.matchModeControl.selectedSegment == 1
         let targetView = showManual ? ctx.manualContainer : ctx.keywordContainer
         let otherView = showManual ? ctx.keywordContainer : ctx.manualContainer
@@ -512,11 +550,10 @@ extension MainWindowController {
 
     private func updateCustomNodeGroupPreview() {
         guard let ctx = customNodeGroupDialogContext else { return }
-        let useRegex = ctx.regexCheckbox.isChecked
-        let keywords = NodeGroupProjector.parsePatterns(ctx.keywordsField.stringValue, useRegex: useRegex)
-        let excludes = NodeGroupProjector.parsePatterns(ctx.excludeField.stringValue, useRegex: useRegex)
+        let keywords = NodeGroupProjector.parseAutoPatterns(ctx.keywordsField.stringValue)
+        let excludes = NodeGroupProjector.parseAutoPatterns(ctx.excludeField.stringValue)
         if keywords.isEmpty {
-            ctx.previewLabel.stringValue = useRegex ? "请输入正则表达式以预览匹配到的节点" : "请输入关键词以预览匹配到的节点"
+            ctx.previewLabel.stringValue = "输入关键词或正则以预览匹配结果"
             ctx.previewLabel.textColor = MD3.onSurfaceVariant
             return
         }
@@ -526,7 +563,7 @@ extension MainWindowController {
             matchMode: .keyword,
             keywords: keywords,
             excludeKeywords: excludes,
-            useRegex: useRegex
+            useRegex: false
         )
         let matched: [String]
         do {
@@ -536,13 +573,14 @@ extension MainWindowController {
             ctx.previewLabel.textColor = MD3.error
             return
         }
+        let modeBadge = NodeGroupProjector.usesRegexMatching(probe) ? "正则" : "关键词"
         if matched.isEmpty {
-            ctx.previewLabel.stringValue = "当前订阅暂无匹配节点（仍可保存，后续订阅刷新匹配到后自动生效）"
+            ctx.previewLabel.stringValue = "[\(modeBadge)] 暂无匹配节点（保存后随订阅刷新生效）"
             ctx.previewLabel.textColor = MD3.warning
         } else {
             let sample = matched.prefix(4).joined(separator: "、")
             let suffix = matched.count > 4 ? " 等" : ""
-            ctx.previewLabel.stringValue = "当前匹配 \(matched.count) 个节点：\(sample)\(suffix)"
+            ctx.previewLabel.stringValue = "[\(modeBadge)] 匹配 \(matched.count) 个节点：\(sample)\(suffix)"
             ctx.previewLabel.textColor = MD3.primary
         }
     }
@@ -550,7 +588,7 @@ extension MainWindowController {
     private func updateCustomNodeGroupManualCount() {
         guard let ctx = customNodeGroupDialogContext else { return }
         let count = ctx.manualCheckboxes.filter { $0.checkbox.isChecked }.count
-        ctx.manualCountLabel.stringValue = "已选择 \(count) / \(ctx.manualCheckboxes.count) 个节点"
+        ctx.manualCountLabel.stringValue = "已选 \(count) / \(ctx.manualCheckboxes.count) 个节点"
     }
 
     // MARK: - Persistence & Config Application

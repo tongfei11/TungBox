@@ -164,15 +164,17 @@ extension MainWindowController {
             return
         }
 
+        let autoGroup = visibleGroups.first { $0.tag == TungBoxConfig.tagAuto }
+        let mainGroups = visibleGroups.filter { $0.tag != TungBoxConfig.tagAuto }
+
         let nodeByTag = Dictionary(uniqueKeysWithValues: nodes.map { ($0.tag, $0) })
         let customOrder = Dictionary(uniqueKeysWithValues: customNodeGroups.enumerated().map { ($0.element.name, $0.offset) })
         func groupSortRank(_ group: NodeGroupInfo) -> (Int, Int, String) {
             if group.tag == TungBoxConfig.tagManual || group.tag == TungBoxConfig.tagGlobal { return (0, 0, group.tag) }
-            if group.tag == TungBoxConfig.tagAuto { return (1, 0, group.tag) }
-            if let order = customOrder[group.tag] { return (2, order, group.tag) }
-            return (3, 0, group.tag)
+            if let order = customOrder[group.tag] { return (1, order, group.tag) }
+            return (2, 0, group.tag)
         }
-        let sortedGroups = visibleGroups.sorted { groupSortRank($0) < groupSortRank($1) }
+        let sortedGroups = mainGroups.sorted { groupSortRank($0) < groupSortRank($1) }
 
         var cards: [NSView] = sortedGroups.map { nodeGroupCard(group: $0, nodeByTag: nodeByTag) }
         cards.append(contentsOf: inactiveCustomGroups.map { inactiveCustomGroupCard(group: $0) })
@@ -204,6 +206,148 @@ extension MainWindowController {
                 rowStack.trailingAnchor.constraint(equalTo: nodeGroupsStack.trailingAnchor)
             ])
         }
+
+        if let autoGroup {
+            let autoCard = collapsibleAutoGroupCard(group: autoGroup, nodeByTag: nodeByTag)
+            nodeGroupsStack.addArrangedSubview(autoCard)
+            NSLayoutConstraint.activate([
+                autoCard.leadingAnchor.constraint(equalTo: nodeGroupsStack.leadingAnchor),
+                autoCard.trailingAnchor.constraint(equalTo: nodeGroupsStack.trailingAnchor)
+            ])
+        }
+    }
+
+    @objc func toggleAutoGroupExpanded() {
+        isAutoGroupExpanded.toggle()
+        refreshNodeGroupsView()
+    }
+
+    private func collapsibleAutoGroupCard(group: NodeGroupInfo, nodeByTag: [String: NodeInfo]) -> NSView {
+        let card = MD3Panel()
+        card.type = .elevated
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        let chevron = NSImageView()
+        let symbolName = isAutoGroupExpanded ? "chevron.down" : "chevron.right"
+        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
+            img.isTemplate = true
+            chevron.image = img
+        }
+        chevron.contentTintColor = MD3.onSurfaceVariant
+        chevron.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLabel = NSTextField(labelWithString: group.tag)
+        titleLabel.font = .systemFont(ofSize: 15, weight: .bold)
+        titleLabel.textColor = MD3.onSurface
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let members = group.members.isEmpty ? nodes.map(\.tag) : group.members
+        let metaLabel = NSTextField(labelWithString: "· \(groupDisplayType(group.type)) · \(members.count)/\(members.count)")
+        metaLabel.font = .systemFont(ofSize: 10, weight: .medium)
+        metaLabel.textColor = MD3.onSurfaceVariant
+        metaLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let resolved = resolveActiveOutboundForGroup(groupTag: group.tag, proxiesObj: isProxyRuntimeRunning() ? lastProxiesObj : nil)
+        let currentLabel = NSTextField(labelWithString: "➜ \(resolved.name)")
+        currentLabel.font = .systemFont(ofSize: 12, weight: .medium)
+        currentLabel.textColor = MD3.onSurfaceVariant
+        currentLabel.lineBreakMode = .byTruncatingTail
+        currentLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        currentLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let headerTapArea = NSStackView(views: [chevron, titleLabel, metaLabel, currentLabel])
+        headerTapArea.orientation = .horizontal
+        headerTapArea.spacing = 6
+        headerTapArea.alignment = .centerY
+        headerTapArea.translatesAutoresizingMaskIntoConstraints = false
+        let click = NSClickGestureRecognizer(target: self, action: #selector(toggleAutoGroupExpanded))
+        headerTapArea.addGestureRecognizer(click)
+
+        let toggleButton = makeCustomGroupCardButton(title: isAutoGroupExpanded ? "收起" : "展开", style: .text) { [weak self] in
+            self?.toggleAutoGroupExpanded()
+        }
+
+        let currentDelay = groupDelay(group: group, nodeByTag: nodeByTag)
+        let delayButton = MD3GroupDelayButton()
+        delayButton.translatesAutoresizingMaskIntoConstraints = false
+        delayButton.delayValue = currentDelay
+        delayButton.onClick = { [weak self] in
+            guard let self = self,
+                  let group = self.nodeGroups.first(where: { $0.tag == group.tag }) else { return }
+            self.testGroupNodes(group)
+        }
+
+        let headerActions = NSStackView(views: [toggleButton, delayButton])
+        headerActions.orientation = .horizontal
+        headerActions.spacing = 4
+        headerActions.alignment = .centerY
+        headerActions.setContentHuggingPriority(.required, for: .horizontal)
+        headerActions.translatesAutoresizingMaskIntoConstraints = false
+
+        card.addSubview(headerTapArea)
+        card.addSubview(headerActions)
+
+        var constraints: [NSLayoutConstraint] = [
+            chevron.widthAnchor.constraint(equalToConstant: 12),
+            chevron.heightAnchor.constraint(equalToConstant: 12),
+
+            headerTapArea.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+            headerTapArea.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            headerTapArea.trailingAnchor.constraint(lessThanOrEqualTo: headerActions.leadingAnchor, constant: -10),
+
+            headerActions.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+            headerActions.centerYAnchor.constraint(equalTo: headerTapArea.centerYAnchor)
+        ]
+
+        if isAutoGroupExpanded {
+            let grid = NSStackView()
+            grid.orientation = .vertical
+            grid.spacing = 8
+            grid.alignment = .leading
+            grid.translatesAutoresizingMaskIntoConstraints = false
+
+            let columns = 4
+            for rowStart in stride(from: 0, to: members.count, by: columns) {
+                var rowViews: [NSView] = []
+                for offset in 0..<columns {
+                    let idx = rowStart + offset
+                    if idx < members.count {
+                        let tag = members[idx]
+                        rowViews.append(nodeTile(group: group, nodeTag: tag, node: nodeByTag[tag], isGroupActive: true))
+                    } else {
+                        let spacer = NSView()
+                        spacer.translatesAutoresizingMaskIntoConstraints = false
+                        rowViews.append(spacer)
+                    }
+                }
+                let rowStack = NSStackView(views: rowViews)
+                rowStack.orientation = .horizontal
+                rowStack.spacing = 8
+                rowStack.distribution = .fillEqually
+                rowStack.translatesAutoresizingMaskIntoConstraints = false
+                grid.addArrangedSubview(rowStack)
+                rowStack.leadingAnchor.constraint(equalTo: grid.leadingAnchor).isActive = true
+                rowStack.trailingAnchor.constraint(equalTo: grid.trailingAnchor).isActive = true
+                if let first = rowViews.first {
+                    for other in rowViews.dropFirst() {
+                        other.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true
+                    }
+                }
+            }
+
+            card.addSubview(grid)
+            constraints.append(contentsOf: [
+                grid.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 16),
+                grid.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
+                grid.topAnchor.constraint(equalTo: headerTapArea.bottomAnchor, constant: 12),
+                grid.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -16)
+            ])
+        } else {
+            constraints.append(headerTapArea.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14))
+        }
+
+        NSLayoutConstraint.activate(constraints)
+        return card
     }
 
     private func activePrimaryProxyGroupTag() -> String {
@@ -253,7 +397,7 @@ extension MainWindowController {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let matchTag = customMeta.map {
-            $0.matchMode == .keyword ? ($0.useRegex ? " · 正则" : " · 关键词") : " · 手动"
+            $0.matchMode == .keyword ? (NodeGroupProjector.usesRegexMatching($0) ? " · 正则" : " · 关键词") : " · 手动"
         } ?? ""
         let metaLabel = NSTextField(labelWithString: "· \(groupDisplayType(group.type))\(matchTag) · \(displayCount)/\(displayCount)")
         metaLabel.font = .systemFont(ofSize: 10, weight: .medium)
@@ -290,22 +434,26 @@ extension MainWindowController {
         headerActions.translatesAutoresizingMaskIntoConstraints = false
 
         let resolved = resolveActiveOutboundForGroup(groupTag: group.tag, proxiesObj: isProxyRuntimeRunning() ? lastProxiesObj : nil)
-        // For auto groups (urltest/fallback) the picked node is already shown with a
-        // selected highlight in the grid below, so omit the redundant "(自动)" suffix
-        // in the header. Selector groups keep it to show they route through auto.
         let isAutoGroup = ["urltest", "url-test", "fallback"].contains(group.type.lowercased())
-        let displayNode = (resolved.isAuto && !isAutoGroup) ? "\(resolved.name) (自动)" : resolved.name
+        let groupCurrent = currentSelection(for: group.tag)
+        let isSelectedAuto = groupCurrent == TungBoxConfig.tagAuto || NodeGroupProjector.isCompanionAutoTag(groupCurrent)
         let headerStatusText: String
-        if isPrimaryGroup && customTagSet.contains(primaryCurrent) {
-            headerStatusText = "➜ 当前使用「\(primaryCurrent)」· \(displayNode)"
-        } else if isCustomGroup && !isGroupActiveAsPrimary {
-            headerStatusText = "➜ 未选为主代理 · \(displayNode)"
+        let headerStatusColor: NSColor
+        if !isAutoGroup && (isPrimaryGroup || isCustomGroup) {
+            if isGroupActiveAsPrimary {
+                headerStatusText = isSelectedAuto ? "已生效 · 自动选择" : "已生效 · \(resolved.name)"
+                headerStatusColor = MD3.primary
+            } else {
+                headerStatusText = "未生效"
+                headerStatusColor = MD3.onSurfaceVariant
+            }
         } else {
-            headerStatusText = "➜ \(displayNode)"
+            headerStatusText = "➜ \(resolved.name)"
+            headerStatusColor = MD3.onSurfaceVariant
         }
         let currentLabel = NSTextField(labelWithString: headerStatusText)
         currentLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        currentLabel.textColor = MD3.onSurfaceVariant
+        currentLabel.textColor = headerStatusColor
         currentLabel.lineBreakMode = .byTruncatingTail
         currentLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -409,7 +557,7 @@ extension MainWindowController {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let typeText = "Selector"
-        let matchText = group.matchMode == .keyword ? (group.useRegex ? "正则" : "关键词") : "手动"
+        let matchText = group.matchMode == .keyword ? (NodeGroupProjector.usesRegexMatching(group) ? "正则" : "关键词") : "手动"
         let statusText = group.enabled ? "0 个匹配节点" : "已停用"
         let metaLabel = NSTextField(labelWithString: "· \(typeText) · \(matchText) · \(statusText)")
         metaLabel.font = .systemFont(ofSize: 10, weight: .medium)
