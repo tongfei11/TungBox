@@ -207,12 +207,14 @@ extension MainWindowController {
             leftColumn.orientation = .vertical
             leftColumn.spacing = 16
             leftColumn.alignment = .leading
+            leftColumn.setContentHuggingPriority(.required, for: .vertical)
             leftColumn.translatesAutoresizingMaskIntoConstraints = false
 
             let rightColumn = NSStackView()
             rightColumn.orientation = .vertical
             rightColumn.spacing = 16
             rightColumn.alignment = .leading
+            rightColumn.setContentHuggingPriority(.required, for: .vertical)
             rightColumn.translatesAutoresizingMaskIntoConstraints = false
 
             var leftWeight = 0
@@ -358,6 +360,7 @@ extension MainWindowController {
                     } else {
                         let spacer = NSView()
                         spacer.translatesAutoresizingMaskIntoConstraints = false
+                        spacer.heightAnchor.constraint(equalToConstant: 46).isActive = true
                         rowViews.append(spacer)
                     }
                 }
@@ -369,6 +372,7 @@ extension MainWindowController {
                 grid.addArrangedSubview(rowStack)
                 rowStack.leadingAnchor.constraint(equalTo: grid.leadingAnchor).isActive = true
                 rowStack.trailingAnchor.constraint(equalTo: grid.trailingAnchor).isActive = true
+                rowStack.heightAnchor.constraint(equalToConstant: 46).isActive = true
                 if let first = rowViews.first {
                     for other in rowViews.dropFirst() {
                         other.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true
@@ -408,6 +412,7 @@ extension MainWindowController {
     func nodeGroupCard(group: NodeGroupInfo, nodeByTag: [String: NodeInfo], tileColumns: Int = 2) -> NSView {
         let card = MD3Panel()
         card.type = .elevated
+        card.setContentHuggingPriority(.required, for: .vertical)
         card.translatesAutoresizingMaskIntoConstraints = false
 
         let primaryGroupTag = activePrimaryProxyGroupTag()
@@ -518,6 +523,7 @@ extension MainWindowController {
                 } else {
                     let spacer = NSView()
                     spacer.translatesAutoresizingMaskIntoConstraints = false
+                    spacer.heightAnchor.constraint(equalToConstant: 46).isActive = true
                     row.append(spacer)
                 }
             }
@@ -528,6 +534,7 @@ extension MainWindowController {
             for _ in 1..<columns {
                 let spacer = NSView()
                 spacer.translatesAutoresizingMaskIntoConstraints = false
+                spacer.heightAnchor.constraint(equalToConstant: 46).isActive = true
                 fallbackRow.append(spacer)
             }
             rowViews = [fallbackRow]
@@ -542,6 +549,7 @@ extension MainWindowController {
             grid.addArrangedSubview(rowStack)
             rowStack.leadingAnchor.constraint(equalTo: grid.leadingAnchor).isActive = true
             rowStack.trailingAnchor.constraint(equalTo: grid.trailingAnchor).isActive = true
+            rowStack.heightAnchor.constraint(equalToConstant: 46).isActive = true
             // 硬约束等宽：fillEqually 在 cell 有 intrinsicContentSize 差时会被
             // 内容强度推到不等宽。显式同宽约束确保各列宽度永远一致。
             if let first = row.first {

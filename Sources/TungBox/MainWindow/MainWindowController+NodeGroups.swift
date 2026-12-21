@@ -302,6 +302,7 @@ extension MainWindowController {
             } else {
                 let placeholder = NSView()
                 placeholder.translatesAutoresizingMaskIntoConstraints = false
+                placeholder.heightAnchor.constraint(equalToConstant: 24).isActive = true
                 secondView = placeholder
             }
 

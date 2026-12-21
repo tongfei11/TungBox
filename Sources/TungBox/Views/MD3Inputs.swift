@@ -27,6 +27,10 @@ final class MD3TextFieldCell: NSTextFieldCell {
 }
 
 final class MD3TextField: NSTextField, MD3Themeable {
+    // The custom rounded border occupies the entire frame; drop AppKit's default
+    // horizontal alignmentRectInsets (2pt) so borders are never clipped by containers.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
     override class var cellClass: AnyClass? {
         get { MD3TextFieldCell.self }
         set {}
