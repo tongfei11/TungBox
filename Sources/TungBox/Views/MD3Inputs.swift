@@ -70,6 +70,11 @@ final class MD3TextField: NSTextField, MD3Themeable {
         setup()
     }
 
+    private var isHovered = false {
+        didSet { needsDisplay = true }
+    }
+    private var trackingArea: NSTrackingArea?
+
     private func setup() {
         self.wantsLayer = true
         self.focusRingType = .none
@@ -82,6 +87,25 @@ final class MD3TextField: NSTextField, MD3Themeable {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
     }
 
     @objc private func textFocusDidChange() {
@@ -102,9 +126,24 @@ final class MD3TextField: NSTextField, MD3Themeable {
     override func updateLayer() {
         super.updateLayer()
         self.layer?.cornerRadius = 8
+        if !isEnabled {
+            self.layer?.borderWidth = 1.0
+            self.layer?.borderColor = MD3.onSurface.withAlphaComponent(0.12).cgColor
+            self.layer?.backgroundColor = MD3.onSurface.withAlphaComponent(0.04).cgColor
+            self.textColor = MD3.onSurface.withAlphaComponent(0.38)
+            return
+        }
+        let borderColor: NSColor
+        if isFocused {
+            borderColor = MD3.primary
+        } else if isHovered {
+            borderColor = MD3.onSurface.withAlphaComponent(0.75)
+        } else {
+            borderColor = MD3.outline.withAlphaComponent(0.65)
+        }
         self.layer?.borderWidth = isFocused ? 2.0 : 1.0
-        self.layer?.borderColor = isFocused ? MD3.primary.cgColor : MD3.outlineVariant.cgColor
-        self.layer?.backgroundColor = MD3.surfaceContainer.cgColor
+        self.layer?.borderColor = borderColor.cgColor
+        self.layer?.backgroundColor = (MD3.isDark ? MD3.surfaceContainerLow : MD3.surface).cgColor
         self.textColor = MD3.onSurface
     }
 
@@ -134,7 +173,7 @@ final class MD3PillView: NSView, MD3Themeable {
 
     override func updateLayer() {
         super.updateLayer()
-        layer?.backgroundColor = MD3.primary.cgColor
+        layer?.backgroundColor = MD3.secondaryContainer.cgColor
     }
 
     func themeChanged() {
@@ -208,11 +247,9 @@ final class MD3SegmentedControl: NSView, MD3Themeable {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         super.updateLayer()
-        layer?.borderColor = MD3.outlineVariant.cgColor
+        layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.85).cgColor
         layer?.borderWidth = 1
-        layer?.backgroundColor = (MD3.isDark
-            ? MD3.surfaceContainer.mixed(with: MD3.outlineVariant, ratio: 0.3)
-            : MD3.surfaceContainerHighest.mixed(with: MD3.surface, ratio: 0.4)).cgColor
+        layer?.backgroundColor = MD3.surfaceContainerLow.cgColor
     }
 
     private func setupSegments() {
@@ -258,8 +295,8 @@ final class MD3SegmentedControl: NSView, MD3Themeable {
 
         if animated {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.2
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                context.duration = 0.22
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.0, 1.0)
                 slidingPill.animator().frame = targetFrame
             }
         } else {
@@ -278,8 +315,16 @@ final class MD3SegmentedControl: NSView, MD3Themeable {
 // MARK: - MD3 Switch
 final class MD3Switch: NSControl, MD3Themeable {
     private let track = NSView()
+    private let thumbHalo = NSView()
     private let thumb = NSView()
-    private var isPressed = false
+    private let checkIcon = NSImageView()
+    private var isHovered = false {
+        didSet { updateVisuals(animated: true) }
+    }
+    private var isPressed = false {
+        didSet { updateVisuals(animated: true) }
+    }
+    private var trackingArea: NSTrackingArea?
 
     var isOn: Bool = false {
         didSet {
@@ -290,11 +335,18 @@ final class MD3Switch: NSControl, MD3Themeable {
 
     override var isEnabled: Bool {
         didSet {
+            if !isEnabled {
+                isHovered = false
+                isPressed = false
+            }
             updateVisuals(animated: false)
+            window?.invalidateCursorRects(for: self)
         }
     }
 
     private var thumbLeadingConstraint: NSLayoutConstraint?
+    private var thumbWidthConstraint: NSLayoutConstraint?
+    private var thumbHeightConstraint: NSLayoutConstraint?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -308,20 +360,36 @@ final class MD3Switch: NSControl, MD3Themeable {
 
     private func setup() {
         wantsLayer = true
+        layer?.masksToBounds = false
 
         track.wantsLayer = true
         track.layer?.cornerRadius = 14
         track.translatesAutoresizingMaskIntoConstraints = false
         addSubview(track)
 
+        thumbHalo.wantsLayer = true
+        thumbHalo.layer?.cornerRadius = 16
+        thumbHalo.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(thumbHalo)
+
         thumb.wantsLayer = true
-        thumb.layer?.cornerRadius = 10
-        thumb.layer?.shadowColor = NSColor.black.cgColor
-        thumb.layer?.shadowOpacity = 0.2
-        thumb.layer?.shadowRadius = 1
-        thumb.layer?.shadowOffset = CGSize(width: 0, height: 1)
+        thumb.layer?.cornerRadius = 7
         thumb.translatesAutoresizingMaskIntoConstraints = false
         addSubview(thumb)
+
+        let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        checkIcon.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+        checkIcon.imageScaling = .scaleProportionallyDown
+        checkIcon.translatesAutoresizingMaskIntoConstraints = false
+        thumb.addSubview(checkIcon)
+
+        let widthC = thumb.widthAnchor.constraint(equalToConstant: 14)
+        let heightC = thumb.heightAnchor.constraint(equalToConstant: 14)
+        let leadingC = thumb.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7)
+        thumbWidthConstraint = widthC
+        thumbHeightConstraint = heightC
+        thumbLeadingConstraint = leadingC
 
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 52),
@@ -333,14 +401,47 @@ final class MD3Switch: NSControl, MD3Themeable {
             track.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             thumb.centerYAnchor.constraint(equalTo: centerYAnchor),
-            thumb.widthAnchor.constraint(equalToConstant: 20),
-            thumb.heightAnchor.constraint(equalToConstant: 20)
+            widthC,
+            heightC,
+            leadingC,
+
+            thumbHalo.centerXAnchor.constraint(equalTo: thumb.centerXAnchor),
+            thumbHalo.centerYAnchor.constraint(equalTo: thumb.centerYAnchor),
+            thumbHalo.widthAnchor.constraint(equalToConstant: 32),
+            thumbHalo.heightAnchor.constraint(equalToConstant: 32),
+
+            checkIcon.centerXAnchor.constraint(equalTo: thumb.centerXAnchor),
+            checkIcon.centerYAnchor.constraint(equalTo: thumb.centerYAnchor),
+            checkIcon.widthAnchor.constraint(equalToConstant: 11),
+            checkIcon.heightAnchor.constraint(equalToConstant: 11)
         ])
 
-        thumbLeadingConstraint = thumb.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4)
-        thumbLeadingConstraint?.isActive = true
-
         updateVisuals(animated: false)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        isPressed = false
     }
 
     // The track and thumb only draw. Route their complete hit area to the control
@@ -372,22 +473,74 @@ final class MD3Switch: NSControl, MD3Themeable {
     }
 
     private func updateVisuals(animated: Bool) {
-        let targetConstant: CGFloat = isOn ? (52 - 20 - 4) : 4
-        let trackColor = isOn ? MD3.primary : MD3.surfaceContainer
-        let thumbColor = isOn ? MD3.onPrimary : MD3.outline
+        let thumbDiameter: CGFloat
+        if isPressed && isEnabled {
+            thumbDiameter = 24
+        } else {
+            thumbDiameter = isOn ? 22 : 14
+        }
+        let centerOffset: CGFloat = isOn ? (52 - 14) : 14
+        let targetLeading = centerOffset - thumbDiameter / 2
+
+        let trackColor: NSColor
+        let trackBorderColor: NSColor
+        let trackBorderWidth: CGFloat
+        let thumbColor: NSColor
+        let haloColor: NSColor
+        let iconTint: NSColor
+
+        if !isEnabled {
+            trackColor = isOn ? MD3.onSurface.withAlphaComponent(0.12) : MD3.surfaceContainerHighest.withAlphaComponent(0.12)
+            trackBorderColor = isOn ? .clear : MD3.onSurface.withAlphaComponent(0.12)
+            trackBorderWidth = isOn ? 0 : 2
+            thumbColor = isOn ? MD3.surface : MD3.onSurface.withAlphaComponent(0.38)
+            haloColor = .clear
+            iconTint = MD3.onSurface.withAlphaComponent(0.38)
+        } else if isOn {
+            trackColor = MD3.primary
+            trackBorderColor = .clear
+            trackBorderWidth = 0
+            thumbColor = (isHovered || isPressed) ? MD3.primaryContainer : MD3.onPrimary
+            haloColor = isPressed ? MD3.primary.withAlphaComponent(0.16) : (isHovered ? MD3.primary.withAlphaComponent(0.10) : .clear)
+            iconTint = isHovered ? MD3.onPrimaryContainer : MD3.primary
+        } else {
+            trackColor = MD3.surfaceContainerHighest
+            trackBorderColor = MD3.outline
+            trackBorderWidth = 2
+            thumbColor = (isHovered || isPressed) ? MD3.onSurfaceVariant : MD3.outline
+            haloColor = isPressed ? MD3.onSurface.withAlphaComponent(0.12) : (isHovered ? MD3.onSurface.withAlphaComponent(0.08) : .clear)
+            iconTint = .clear
+        }
+
+        checkIcon.contentTintColor = iconTint
+        track.layer?.borderColor = trackBorderColor.cgColor
+        track.layer?.borderWidth = trackBorderWidth
+        thumbHalo.layer?.backgroundColor = haloColor.cgColor
+
+        let applyLayout = {
+            self.thumbLeadingConstraint?.constant = targetLeading
+            self.thumbWidthConstraint?.constant = thumbDiameter
+            self.thumbHeightConstraint?.constant = thumbDiameter
+            self.thumb.layer?.cornerRadius = thumbDiameter / 2
+            self.track.layer?.backgroundColor = trackColor.cgColor
+            self.thumb.layer?.backgroundColor = thumbColor.cgColor
+            self.checkIcon.alphaValue = self.isOn ? 1.0 : 0.0
+        }
 
         if animated {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.2
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                thumbLeadingConstraint?.animator().constant = targetConstant
-                track.animator().layer?.backgroundColor = trackColor.cgColor
-                thumb.animator().layer?.backgroundColor = thumbColor.cgColor
-            })
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.0, 1.0)
+                self.thumbLeadingConstraint?.animator().constant = targetLeading
+                self.thumbWidthConstraint?.animator().constant = thumbDiameter
+                self.thumbHeightConstraint?.animator().constant = thumbDiameter
+                self.thumb.layer?.cornerRadius = thumbDiameter / 2
+                self.track.animator().layer?.backgroundColor = trackColor.cgColor
+                self.thumb.animator().layer?.backgroundColor = thumbColor.cgColor
+                self.checkIcon.animator().alphaValue = self.isOn ? 1.0 : 0.0
+            }
         } else {
-            thumbLeadingConstraint?.constant = targetConstant
-            track.layer?.backgroundColor = trackColor.cgColor
-            thumb.layer?.backgroundColor = thumbColor.cgColor
+            applyLayout()
         }
     }
 
@@ -418,11 +571,18 @@ final class MD3Checkbox: NSControl, MD3Themeable {
         }
     }
 
+    private let stateLayerView = NSView()
     private let boxView = NSView()
     private let checkIcon = NSImageView()
     private let labelField = NSTextField(labelWithString: "")
 
     private var isHovered = false {
+        didSet {
+            updateColors()
+        }
+    }
+
+    private var isPressed = false {
         didSet {
             updateColors()
         }
@@ -458,6 +618,11 @@ final class MD3Checkbox: NSControl, MD3Themeable {
         trackingArea = newArea
     }
 
+    override func resetCursorRects() {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     override func mouseEntered(with event: NSEvent) {
         guard !isBlockedByMD3Dialog else { return }
 
@@ -468,24 +633,35 @@ final class MD3Checkbox: NSControl, MD3Themeable {
     override func mouseExited(with event: NSEvent) {
         guard isEnabled else { return }
         isHovered = false
+        isPressed = false
     }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
+        isPressed = true
         isChecked.toggle()
         sendAction(action, to: target)
+        isPressed = false
     }
 
     private func setup() {
         wantsLayer = true
+        layer?.masksToBounds = false
+
+        stateLayerView.wantsLayer = true
+        stateLayerView.layer?.cornerRadius = 14
+        stateLayerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stateLayerView)
 
         boxView.wantsLayer = true
-        boxView.layer?.cornerRadius = 4
+        boxView.layer?.cornerRadius = 3
         boxView.layer?.borderWidth = 2
         boxView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(boxView)
 
-        checkIcon.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .bold)
+        checkIcon.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
         checkIcon.imageScaling = .scaleProportionallyDown
         checkIcon.translatesAutoresizingMaskIntoConstraints = false
         boxView.addSubview(checkIcon)
@@ -501,6 +677,11 @@ final class MD3Checkbox: NSControl, MD3Themeable {
             boxView.centerYAnchor.constraint(equalTo: centerYAnchor),
             boxView.widthAnchor.constraint(equalToConstant: 18),
             boxView.heightAnchor.constraint(equalToConstant: 18),
+
+            stateLayerView.centerXAnchor.constraint(equalTo: boxView.centerXAnchor),
+            stateLayerView.centerYAnchor.constraint(equalTo: boxView.centerYAnchor),
+            stateLayerView.widthAnchor.constraint(equalToConstant: 28),
+            stateLayerView.heightAnchor.constraint(equalToConstant: 28),
 
             checkIcon.centerXAnchor.constraint(equalTo: boxView.centerXAnchor),
             checkIcon.centerYAnchor.constraint(equalTo: boxView.centerYAnchor),
@@ -520,19 +701,27 @@ final class MD3Checkbox: NSControl, MD3Themeable {
     func updateColors() {
         if isEnabled {
             alphaValue = 1.0
+            let activeColor = accentColor ?? MD3.primary
             if isChecked {
-                boxView.layer?.backgroundColor = (accentColor ?? MD3.primary).cgColor
-                boxView.layer?.borderColor = (accentColor ?? MD3.primary).cgColor
+                boxView.layer?.backgroundColor = activeColor.cgColor
+                boxView.layer?.borderColor = activeColor.cgColor
                 checkIcon.isHidden = false
                 checkIcon.contentTintColor = accentColor == nil ? MD3.onPrimary : (MD3.isDark ? .black : .white)
+                stateLayerView.layer?.backgroundColor = isPressed
+                    ? activeColor.withAlphaComponent(0.14).cgColor
+                    : (isHovered ? activeColor.withAlphaComponent(0.10).cgColor : NSColor.clear.cgColor)
             } else {
-                boxView.layer?.backgroundColor = isHovered ? MD3.surfaceContainer.cgColor : NSColor.clear.cgColor
-                boxView.layer?.borderColor = (accentColor ?? MD3.outline).cgColor
+                boxView.layer?.backgroundColor = NSColor.clear.cgColor
+                boxView.layer?.borderColor = (accentColor ?? (isHovered ? MD3.onSurface : MD3.onSurfaceVariant)).cgColor
                 checkIcon.isHidden = true
+                stateLayerView.layer?.backgroundColor = isPressed
+                    ? MD3.onSurface.withAlphaComponent(0.12).cgColor
+                    : (isHovered ? MD3.onSurface.withAlphaComponent(0.08).cgColor : NSColor.clear.cgColor)
             }
             labelField.textColor = accentColor ?? MD3.onSurface
         } else {
             alphaValue = 0.38
+            stateLayerView.layer?.backgroundColor = NSColor.clear.cgColor
             if isChecked {
                 boxView.layer?.backgroundColor = MD3.onSurface.withAlphaComponent(0.12).cgColor
                 boxView.layer?.borderColor = NSColor.clear.cgColor
@@ -647,8 +836,13 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
         trackingArea = newArea
     }
 
+    override func resetCursorRects() {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     override func mouseEntered(with event: NSEvent) {
-        guard !isBlockedByMD3Dialog else { return }
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
 
         isHovered = true
     }
@@ -663,14 +857,23 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
             let inset: CGFloat = isHighlighted ? 1.5 : 1.0
             let path = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: 8, yRadius: 8)
 
-            if isHovered {
-                MD3.surfaceContainer.setFill()
-            } else {
-                MD3.surfaceContainerLow.setFill()
-            }
+            let baseFill = MD3.isDark ? MD3.surfaceContainerLow : MD3.surface
+            let fill = !isEnabled
+                ? MD3.onSurface.withAlphaComponent(0.04)
+                : (isHovered ? baseFill.applyingMD3StateLayer(tint: MD3.onSurface, opacity: 0.05) : baseFill)
+            fill.setFill()
             path.fill()
 
-            let strokeColor = isHighlighted ? MD3.primary : MD3.outlineVariant
+            let strokeColor: NSColor
+            if !isEnabled {
+                strokeColor = MD3.onSurface.withAlphaComponent(0.12)
+            } else if isHighlighted {
+                strokeColor = MD3.primary
+            } else if isHovered {
+                strokeColor = MD3.onSurface.withAlphaComponent(0.75)
+            } else {
+                strokeColor = MD3.outline.withAlphaComponent(0.65)
+            }
             let strokeWidth: CGFloat = isHighlighted ? 2.0 : 1.0
 
             strokeColor.setStroke()
@@ -683,7 +886,7 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font ?? NSFont.systemFont(ofSize: 13),
-            .foregroundColor: MD3.onSurface,
+            .foregroundColor: isEnabled ? MD3.onSurface : MD3.onSurface.withAlphaComponent(0.38),
             .paragraphStyle: paragraphStyle
         ]
 
@@ -763,11 +966,18 @@ final class MD3RadioButton: NSControl, MD3Themeable {
         }
     }
 
+    private let stateLayerView = NSView()
     private let radioOuter = NSView()
     private let radioInner = NSView()
     private let labelField = NSTextField(labelWithString: "")
 
     private var isHovered = false {
+        didSet {
+            updateColors()
+        }
+    }
+
+    private var isPressed = false {
         didSet {
             updateColors()
         }
@@ -803,6 +1013,11 @@ final class MD3RadioButton: NSControl, MD3Themeable {
         trackingArea = newArea
     }
 
+    override func resetCursorRects() {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     override func mouseEntered(with event: NSEvent) {
         guard !isBlockedByMD3Dialog else { return }
 
@@ -813,18 +1028,27 @@ final class MD3RadioButton: NSControl, MD3Themeable {
     override func mouseExited(with event: NSEvent) {
         guard isEnabled else { return }
         isHovered = false
+        isPressed = false
     }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
+        isPressed = true
         if !isSelected {
             isSelected = true
             sendAction(action, to: target)
         }
+        isPressed = false
     }
 
     private func setup() {
         wantsLayer = true
+        layer?.masksToBounds = false
+
+        stateLayerView.wantsLayer = true
+        stateLayerView.layer?.cornerRadius = 15
+        stateLayerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stateLayerView)
 
         radioOuter.wantsLayer = true
         radioOuter.layer?.cornerRadius = 10
@@ -847,6 +1071,11 @@ final class MD3RadioButton: NSControl, MD3Themeable {
             radioOuter.widthAnchor.constraint(equalToConstant: 20),
             radioOuter.heightAnchor.constraint(equalToConstant: 20),
 
+            stateLayerView.centerXAnchor.constraint(equalTo: radioOuter.centerXAnchor),
+            stateLayerView.centerYAnchor.constraint(equalTo: radioOuter.centerYAnchor),
+            stateLayerView.widthAnchor.constraint(equalToConstant: 30),
+            stateLayerView.heightAnchor.constraint(equalToConstant: 30),
+
             radioInner.centerXAnchor.constraint(equalTo: radioOuter.centerXAnchor),
             radioInner.centerYAnchor.constraint(equalTo: radioOuter.centerYAnchor),
             radioInner.widthAnchor.constraint(equalToConstant: 10),
@@ -867,18 +1096,25 @@ final class MD3RadioButton: NSControl, MD3Themeable {
             alphaValue = 1.0
             if isSelected {
                 radioOuter.layer?.borderColor = MD3.primary.cgColor
-                radioOuter.layer?.backgroundColor = isHovered ? MD3.primary.withAlphaComponent(0.08).cgColor : NSColor.clear.cgColor
+                radioOuter.layer?.backgroundColor = NSColor.clear.cgColor
                 radioInner.layer?.backgroundColor = MD3.primary.cgColor
                 radioInner.isHidden = false
+                stateLayerView.layer?.backgroundColor = isPressed
+                    ? MD3.primary.withAlphaComponent(0.14).cgColor
+                    : (isHovered ? MD3.primary.withAlphaComponent(0.10).cgColor : NSColor.clear.cgColor)
             } else {
-                radioOuter.layer?.borderColor = MD3.outline.cgColor
-                radioOuter.layer?.backgroundColor = isHovered ? MD3.onSurface.withAlphaComponent(0.08).cgColor : NSColor.clear.cgColor
+                radioOuter.layer?.borderColor = (isHovered ? MD3.onSurface : MD3.onSurfaceVariant).cgColor
+                radioOuter.layer?.backgroundColor = NSColor.clear.cgColor
                 radioInner.layer?.backgroundColor = NSColor.clear.cgColor
                 radioInner.isHidden = true
+                stateLayerView.layer?.backgroundColor = isPressed
+                    ? MD3.onSurface.withAlphaComponent(0.12).cgColor
+                    : (isHovered ? MD3.onSurface.withAlphaComponent(0.08).cgColor : NSColor.clear.cgColor)
             }
             labelField.textColor = MD3.onSurface
         } else {
             alphaValue = 0.38
+            stateLayerView.layer?.backgroundColor = NSColor.clear.cgColor
             if isSelected {
                 radioOuter.layer?.borderColor = MD3.onSurface.withAlphaComponent(0.38).cgColor
                 radioInner.layer?.backgroundColor = MD3.onSurface.withAlphaComponent(0.38).cgColor

@@ -84,6 +84,17 @@ final class MD3Button: NSButton, MD3Themeable {
         }
     }
 
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled {
+                isHovered = false
+                isPressed = false
+            }
+            updateColors()
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
     private var isHovered = false {
         didSet {
             updateColors()
@@ -202,12 +213,12 @@ final class MD3Button: NSButton, MD3Themeable {
     }
 
     override func resetCursorRects() {
-        guard !isBlockedByMD3Dialog else { return }
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
         addCursorRect(bounds, cursor: .pointingHand)
     }
 
     override func mouseEntered(with event: NSEvent) {
-        guard !isBlockedByMD3Dialog else { return }
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
 
         isHovered = true
     }
@@ -218,13 +229,26 @@ final class MD3Button: NSButton, MD3Themeable {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
         isPressed = true
         super.mouseDown(with: event)
         isPressed = false
     }
 
     private func getColors() -> (bg: NSColor, textCol: NSColor, borderCol: NSColor, borderWidth: CGFloat) {
-        let isDark = MD3.isDark
+        if !isEnabled {
+            let disabledText = MD3.onSurface.withAlphaComponent(0.38)
+            let disabledContainer = MD3.onSurface.withAlphaComponent(0.12)
+            switch style {
+            case .filled, .tonal, .destructive:
+                return (disabledContainer, disabledText, .clear, 0)
+            case .outlined:
+                return (.clear, disabledText, disabledContainer, 1.0)
+            case .text, .nav, .segment:
+                return (.clear, disabledText, .clear, 0)
+            }
+        }
+
         var bg = NSColor.clear
         var textCol = MD3.onSurface
         var borderCol = NSColor.clear
@@ -235,8 +259,8 @@ final class MD3Button: NSButton, MD3Themeable {
             bg = MD3.primary
             textCol = MD3.onPrimary
         case .tonal:
-            bg = MD3.primaryContainer
-            textCol = MD3.onPrimaryContainer
+            bg = MD3.secondaryContainer
+            textCol = MD3.onSecondaryContainer
         case .outlined:
             bg = NSColor.clear
             textCol = MD3.primary
@@ -246,17 +270,13 @@ final class MD3Button: NSButton, MD3Themeable {
             bg = NSColor.clear
             textCol = MD3.primary
         case .destructive:
-            bg = isDark ? NSColor(srgbRed: 0.35, green: 0.05, blue: 0.05, alpha: 1) : NSColor(srgbRed: 0.95, green: 0.85, blue: 0.85, alpha: 1)
-            textCol = isDark ? NSColor(srgbRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(srgbRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
-            if !isDark {
-                borderCol = textCol
-                borderWidth = 1.0
-            }
+            bg = MD3.errorContainer
+            textCol = MD3.onErrorContainer
         case .nav:
             let isSelected = self.state == .on
             if isSelected {
-                bg = MD3.primaryContainer
-                textCol = MD3.onPrimaryContainer
+                bg = MD3.secondaryContainer
+                textCol = MD3.onSecondaryContainer
             } else {
                 bg = NSColor.clear
                 textCol = MD3.onSurfaceVariant
@@ -264,13 +284,22 @@ final class MD3Button: NSButton, MD3Themeable {
         case .segment:
             let isSelected = (self.state == .on)
             bg = NSColor.clear
-            textCol = isSelected ? MD3.onPrimary : (MD3.isDark ? MD3.onSurfaceVariant : MD3.onSurface)
+            textCol = isSelected ? MD3.onSecondaryContainer : MD3.onSurfaceVariant
         }
 
+        let stateTint: NSColor = {
+            switch style {
+            case .filled: return MD3.onPrimary
+            case .outlined, .text: return MD3.primary
+            case .segment: return self.state == .on ? MD3.onSecondaryContainer : MD3.onSurface
+            default: return textCol
+            }
+        }()
+
         if isPressed {
-            bg = bg.mixed(with: textCol, ratio: 0.16)
+            bg = bg.applyingMD3StateLayer(tint: stateTint, opacity: 0.12)
         } else if isHovered {
-            bg = bg.mixed(with: textCol, ratio: 0.08)
+            bg = bg.applyingMD3StateLayer(tint: stateTint, opacity: 0.08)
         }
 
         return (bg, textCol, borderCol, borderWidth)
@@ -284,11 +313,11 @@ final class MD3Button: NSButton, MD3Themeable {
         if let custom = customFontSize {
             font = NSFont.systemFont(ofSize: custom, weight: self.state == .on ? .semibold : .medium)
         } else if style == .nav {
-            font = NSFont.systemFont(ofSize: 14, weight: self.state == .on ? .bold : .medium)
+            font = NSFont.systemFont(ofSize: 14, weight: self.state == .on ? .semibold : .medium)
         } else if style == .segment {
-            font = NSFont.systemFont(ofSize: 10.0, weight: .medium)
+            font = NSFont.systemFont(ofSize: 10.0, weight: self.state == .on ? .semibold : .medium)
         } else {
-            font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+            font = NSFont.systemFont(ofSize: 13, weight: .medium)
         }
         labelField.font = font
 
@@ -308,9 +337,18 @@ final class MD3Button: NSButton, MD3Themeable {
 
         let colors = getColors()
         layer.backgroundColor = colors.bg.cgColor
-        layer.cornerRadius = style == .nav ? 12 : bounds.height / 2
+        layer.cornerRadius = style == .nav ? bounds.height / 2 : bounds.height / 2
         layer.borderColor = colors.borderCol.cgColor
         layer.borderWidth = colors.borderWidth
+
+        if style == .filled && isEnabled && isHovered && !isPressed {
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = MD3.isDark ? 0.28 : 0.14
+            layer.shadowRadius = 4
+            layer.shadowOffset = CGSize(width: 0, height: -1)
+        } else {
+            layer.shadowOpacity = 0
+        }
     }
 
     override var intrinsicContentSize: NSSize {

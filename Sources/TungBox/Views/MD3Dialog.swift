@@ -78,9 +78,9 @@ final class MD3Dialog: NSView, MD3Themeable {
         // Shadow for elevation 3
         card.shadow = NSShadow()
         card.layer?.shadowColor = NSColor.black.cgColor
-        card.layer?.shadowOpacity = 0.24
-        card.layer?.shadowOffset = CGSize(width: 0, height: -4)
-        card.layer?.shadowRadius = 16
+        card.layer?.shadowOpacity = MD3.isDark ? 0.42 : 0.18
+        card.layer?.shadowOffset = CGSize(width: 0, height: -6)
+        card.layer?.shadowRadius = 22
 
         // Title
         titleLabel.stringValue = title
@@ -258,9 +258,22 @@ final class MD3Dialog: NSView, MD3Themeable {
 
     func present() {
         self.alphaValue = 0
+        card.wantsLayer = true
+        if let cardLayer = card.layer {
+            let bounds = cardLayer.bounds
+            if bounds.width > 0 && bounds.height > 0 {
+                let scale = CABasicAnimation(keyPath: "transform")
+                let from = CATransform3DMakeScale(0.96, 0.96, 1)
+                scale.fromValue = from
+                scale.toValue = CATransform3DIdentity
+                scale.duration = 0.22
+                scale.timingFunction = CAMediaTimingFunction(controlPoints: 0.05, 0.7, 0.1, 1.0)
+                cardLayer.add(scale, forKey: "md3DialogPresentScale")
+            }
+        }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            context.duration = 0.22
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.05, 0.7, 0.1, 1.0)
             self.animator().alphaValue = 1
         }
     }
@@ -268,7 +281,7 @@ final class MD3Dialog: NSView, MD3Themeable {
     func dismiss() {
         isDismissed = true
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
+            context.duration = 0.16
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
             self.animator().alphaValue = 0
         } completionHandler: {
@@ -279,8 +292,11 @@ final class MD3Dialog: NSView, MD3Themeable {
     }
 
     func updateColors() {
-        scrimView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.4).cgColor
-        card.layer?.backgroundColor = MD3.surfaceContainer.cgColor
+        scrimView.layer?.backgroundColor = NSColor.black.withAlphaComponent(MD3.isDark ? 0.52 : 0.32).cgColor
+        card.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+        card.layer?.borderWidth = MD3.isDark ? 1.0 : 0.5
+        card.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(MD3.isDark ? 0.45 : 0.25).cgColor
+        card.layer?.shadowOpacity = MD3.isDark ? 0.42 : 0.18
         titleLabel.textColor = MD3.onSurface
         messageLabel.textColor = MD3.onSurfaceVariant
     }
