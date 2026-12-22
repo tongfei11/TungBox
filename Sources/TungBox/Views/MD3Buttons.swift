@@ -102,6 +102,9 @@ final class MD3Button: NSButton, MD3Themeable {
     }
     private var isPressed = false {
         didSet {
+            if style != .segment {
+                MD3Motion.animatePress(self, pressed: isPressed)
+            }
             updateColors()
         }
     }
@@ -336,16 +339,16 @@ final class MD3Button: NSButton, MD3Themeable {
         guard let layer = self.layer else { return }
 
         let colors = getColors()
-        layer.backgroundColor = colors.bg.cgColor
-        layer.cornerRadius = style == .nav ? bounds.height / 2 : bounds.height / 2
+        MD3Motion.animateBackgroundColor(layer, to: colors.bg.cgColor, duration: 0.14)
+        layer.cornerRadius = bounds.height / 2
         layer.borderColor = colors.borderCol.cgColor
         layer.borderWidth = colors.borderWidth
 
         if style == .filled && isEnabled && isHovered && !isPressed {
-            layer.shadowColor = NSColor.black.cgColor
-            layer.shadowOpacity = MD3.isDark ? 0.28 : 0.14
-            layer.shadowRadius = 4
-            layer.shadowOffset = CGSize(width: 0, height: -1)
+            layer.shadowColor = MD3.primary.cgColor
+            layer.shadowOpacity = MD3.isDark ? 0.32 : 0.22
+            layer.shadowRadius = 6
+            layer.shadowOffset = CGSize(width: 0, height: -2)
         } else {
             layer.shadowOpacity = 0
         }

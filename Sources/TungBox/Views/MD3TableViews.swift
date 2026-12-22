@@ -213,13 +213,20 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         isHovered = true
     }
     override func mouseExited(with event: NSEvent) { isHovered = false }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) {
+        MD3Motion.animatePress(card, pressed: true, scale: 0.985)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+            guard let self else { return }
+            MD3Motion.animatePress(self.card, pressed: false)
+        }
+        onClick?()
+    }
 
     private func setup() {
         wantsLayer = true
 
         card.wantsLayer = true
-        card.layer?.cornerRadius = 16
+        card.layer?.cornerRadius = 20
         card.layer?.borderWidth = 1
         card.layer?.masksToBounds = true
         card.translatesAutoresizingMaskIntoConstraints = false
@@ -576,9 +583,9 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
                 : (isHovered ? MD3.primary.withAlphaComponent(0.28) : NSColor.clear)).cgColor
             card.layer?.borderWidth = (isDark || isHovered) ? 1 : 0
             card.layer?.shadowColor = NSColor.black.cgColor
-            card.layer?.shadowOpacity = isDark ? 0 : 0.05
-            card.layer?.shadowRadius = 8
-            card.layer?.shadowOffset = CGSize(width: 0, height: -1.5)
+            card.layer?.shadowOpacity = isDark ? 0 : 0.07
+            card.layer?.shadowRadius = 14
+            card.layer?.shadowOffset = CGSize(width: 0, height: -3)
         }
 
         activeStatusLabel.textColor = MD3.success

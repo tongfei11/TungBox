@@ -477,55 +477,49 @@ final class MD3Switch: NSControl, MD3Themeable {
     }
 
     private func updateVisuals(animated: Bool) {
-        let thumbDiameter: CGFloat
-        if isPressed && isEnabled {
-            thumbDiameter = 24
-        } else {
-            thumbDiameter = isOn ? 22 : 14
-        }
-        let centerOffset: CGFloat = isOn ? (52 - 14) : 14
-        let targetLeading = centerOffset - thumbDiameter / 2
+        let thumbHeight: CGFloat = isOn ? 22 : 18
+        let thumbWidth: CGFloat = (isPressed && isEnabled) ? (isOn ? 26 : 22) : thumbHeight
+        let targetLeading: CGFloat = isOn ? (52 - thumbWidth - 3) : 5
 
         let trackColor: NSColor
-        let trackBorderColor: NSColor
-        let trackBorderWidth: CGFloat
         let thumbColor: NSColor
         let haloColor: NSColor
         let iconTint: NSColor
 
         if !isEnabled {
-            trackColor = isOn ? MD3.onSurface.withAlphaComponent(0.12) : MD3.surfaceContainerHighest.withAlphaComponent(0.12)
-            trackBorderColor = isOn ? .clear : MD3.onSurface.withAlphaComponent(0.12)
-            trackBorderWidth = isOn ? 0 : 2
-            thumbColor = isOn ? MD3.surface : MD3.onSurface.withAlphaComponent(0.38)
+            trackColor = MD3.onSurface.withAlphaComponent(0.10)
+            thumbColor = isOn ? MD3.surface : MD3.onSurface.withAlphaComponent(0.32)
             haloColor = .clear
-            iconTint = MD3.onSurface.withAlphaComponent(0.38)
+            iconTint = MD3.onSurface.withAlphaComponent(0.32)
         } else if isOn {
             trackColor = MD3.primary
-            trackBorderColor = .clear
-            trackBorderWidth = 0
             thumbColor = (isHovered || isPressed) ? MD3.primaryContainer : MD3.onPrimary
             haloColor = isPressed ? MD3.primary.withAlphaComponent(0.16) : (isHovered ? MD3.primary.withAlphaComponent(0.10) : .clear)
             iconTint = isHovered ? MD3.onPrimaryContainer : MD3.primary
         } else {
-            trackColor = MD3.surfaceContainerHighest
-            trackBorderColor = MD3.outline.withAlphaComponent(0.65)
-            trackBorderWidth = 1.5
-            thumbColor = (isHovered || isPressed) ? MD3.onSurfaceVariant : MD3.outline
-            haloColor = isPressed ? MD3.onSurface.withAlphaComponent(0.12) : (isHovered ? MD3.onSurface.withAlphaComponent(0.08) : .clear)
+            trackColor = MD3.isDark
+                ? MD3.surfaceContainerHighest
+                : MD3.onSurface.withAlphaComponent(0.13)
+            thumbColor = MD3.isDark
+                ? MD3.onSurfaceVariant
+                : MD3.onSurfaceVariant.withAlphaComponent(isHovered ? 0.92 : 0.78)
+            haloColor = isPressed ? MD3.onSurface.withAlphaComponent(0.10) : (isHovered ? MD3.onSurface.withAlphaComponent(0.06) : .clear)
             iconTint = .clear
         }
 
         checkIcon.contentTintColor = iconTint
-        track.layer?.borderColor = trackBorderColor.cgColor
-        track.layer?.borderWidth = trackBorderWidth
+        track.layer?.borderWidth = 0
         thumbHalo.layer?.backgroundColor = haloColor.cgColor
+        thumb.layer?.shadowColor = NSColor.black.cgColor
+        thumb.layer?.shadowOpacity = (isOn && isEnabled) ? 0.16 : 0.08
+        thumb.layer?.shadowRadius = 2.5
+        thumb.layer?.shadowOffset = CGSize(width: 0, height: -1)
 
         let applyLayout = {
             self.thumbLeadingConstraint?.constant = targetLeading
-            self.thumbWidthConstraint?.constant = thumbDiameter
-            self.thumbHeightConstraint?.constant = thumbDiameter
-            self.thumb.layer?.cornerRadius = thumbDiameter / 2
+            self.thumbWidthConstraint?.constant = thumbWidth
+            self.thumbHeightConstraint?.constant = thumbHeight
+            self.thumb.layer?.cornerRadius = thumbHeight / 2
             self.track.layer?.backgroundColor = trackColor.cgColor
             self.thumb.layer?.backgroundColor = thumbColor.cgColor
             self.checkIcon.alphaValue = self.isOn ? 1.0 : 0.0
@@ -534,11 +528,11 @@ final class MD3Switch: NSControl, MD3Themeable {
         if animated {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0.22
-                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.0, 1.0)
+                context.timingFunction = MD3Motion.emphasizedDecelerate
                 self.thumbLeadingConstraint?.animator().constant = targetLeading
-                self.thumbWidthConstraint?.animator().constant = thumbDiameter
-                self.thumbHeightConstraint?.animator().constant = thumbDiameter
-                self.thumb.layer?.cornerRadius = thumbDiameter / 2
+                self.thumbWidthConstraint?.animator().constant = thumbWidth
+                self.thumbHeightConstraint?.animator().constant = thumbHeight
+                self.thumb.layer?.cornerRadius = thumbHeight / 2
                 self.track.animator().layer?.backgroundColor = trackColor.cgColor
                 self.thumb.animator().layer?.backgroundColor = thumbColor.cgColor
                 self.checkIcon.animator().alphaValue = self.isOn ? 1.0 : 0.0
@@ -644,6 +638,9 @@ final class MD3Checkbox: NSControl, MD3Themeable {
         guard isEnabled else { return }
         isPressed = true
         isChecked.toggle()
+        if isChecked {
+            MD3Motion.animatePopIn(checkIcon, fromScale: 0.3)
+        }
         sendAction(action, to: target)
         isPressed = false
     }
@@ -786,7 +783,7 @@ private final class MD3DropdownOptionRow: NSView {
         super.init(frame: .zero)
 
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 11
 
         titleLabel.isEditable = false
         titleLabel.isSelectable = false
@@ -902,10 +899,10 @@ private final class MD3DropdownMenuController {
         self.onSelect = onSelect
         self.onDismiss = onDismiss
 
-        let shadowPad: CGFloat = 14
-        let cardPaddingV: CGFloat = 6
-        let cardPaddingH: CGFloat = 6
-        let rowHeight: CGFloat = 34
+        let shadowPad: CGFloat = 18
+        let cardPaddingV: CGFloat = 8
+        let cardPaddingH: CGFloat = 8
+        let rowHeight: CGFloat = 36
         let rowSpacing: CGFloat = 2
         let maxVisibleRows = 8
 
@@ -953,14 +950,14 @@ private final class MD3DropdownMenuController {
 
         let card = NSView()
         card.wantsLayer = true
-        card.layer?.cornerRadius = 12
+        card.layer?.cornerRadius = 18
         card.layer?.backgroundColor = (MD3.isDark ? MD3.surfaceContainerHigh : MD3.surface).cgColor
-        card.layer?.borderWidth = MD3.isDark ? 1.0 : 0.5
-        card.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(MD3.isDark ? 0.55 : 0.35).cgColor
+        card.layer?.borderWidth = MD3.isDark ? 1.0 : 0
+        card.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.50).cgColor
         card.layer?.shadowColor = NSColor.black.cgColor
-        card.layer?.shadowOpacity = MD3.isDark ? 0.42 : 0.16
-        card.layer?.shadowRadius = 14
-        card.layer?.shadowOffset = CGSize(width: 0, height: -4)
+        card.layer?.shadowOpacity = MD3.isDark ? 0.45 : 0.15
+        card.layer?.shadowRadius = 20
+        card.layer?.shadowOffset = CGSize(width: 0, height: -6)
         card.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(card)
 
@@ -1071,9 +1068,19 @@ private final class MD3DropdownMenuController {
     func show() {
         panel.alphaValue = 0
         panel.orderFront(nil)
+        if let cardLayer = panel.contentView?.subviews.first?.layer {
+            MD3Motion.ensureCenteredAnchor(for: cardLayer)
+            let scale = CABasicAnimation(keyPath: "transform")
+            let t = CATransform3DTranslate(CATransform3DMakeScale(0.96, 0.96, 1), 0, 6, 0)
+            scale.fromValue = t
+            scale.toValue = CATransform3DIdentity
+            scale.duration = 0.18
+            scale.timingFunction = MD3Motion.emphasizedDecelerate
+            cardLayer.add(scale, forKey: "md3DropdownOpen")
+        }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.14
-            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.0, 1.0)
+            context.duration = 0.16
+            context.timingFunction = MD3Motion.emphasizedDecelerate
             panel.animator().alphaValue = 1
         }
         installMonitors()
@@ -1489,6 +1496,7 @@ final class MD3RadioButton: NSControl, MD3Themeable {
         isPressed = true
         if !isSelected {
             isSelected = true
+            MD3Motion.animatePopIn(radioInner, fromScale: 0.25)
             sendAction(action, to: target)
         }
         isPressed = false

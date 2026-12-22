@@ -692,9 +692,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
     func setupSidebar(_ view: NSView) {
         view.wantsLayer = true
-        view.layer?.backgroundColor = MD3.surface.cgColor
+        view.layer?.backgroundColor = (MD3.isDark ? MD3.surface : MD3.surfaceContainerHigh).cgColor
         registerThemeObserver { [weak view] in
-            view?.layer?.backgroundColor = MD3.surface.cgColor
+            view?.layer?.backgroundColor = (MD3.isDark ? MD3.surface : MD3.surfaceContainerHigh).cgColor
         }
 
         let title = NSTextField(labelWithString: "TungBox")
@@ -845,6 +845,15 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         guard let pages, index >= 0, index < pages.numberOfTabViewItems else { return }
         ensureTabLoaded(at: index)
         pages.selectTabViewItem(at: index)
+        if let activeView = pages.selectedTabViewItem?.view {
+            activeView.wantsLayer = true
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.0
+            fade.toValue = 1.0
+            fade.duration = 0.18
+            fade.timingFunction = MD3Motion.emphasizedDecelerate
+            activeView.layer?.add(fade, forKey: "md3PageFade")
+        }
         for button in navButtons {
             button.isSelected = (button.tag == index)
         }
