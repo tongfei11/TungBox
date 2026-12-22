@@ -284,14 +284,14 @@ final class MD3Button: NSButton, MD3Themeable {
         case .segment:
             let isSelected = (self.state == .on)
             bg = NSColor.clear
-            textCol = isSelected ? MD3.onSecondaryContainer : MD3.onSurfaceVariant
+            textCol = isSelected ? MD3.onPrimary : MD3.onSurfaceVariant
         }
 
         let stateTint: NSColor = {
             switch style {
             case .filled: return MD3.onPrimary
             case .outlined, .text: return MD3.primary
-            case .segment: return self.state == .on ? MD3.onSecondaryContainer : MD3.onSurface
+            case .segment: return self.state == .on ? MD3.onPrimary : MD3.onSurface
             default: return textCol
             }
         }()

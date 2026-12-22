@@ -41,24 +41,31 @@ final class MD3Panel: NSView, MD3Themeable {
         switch type {
         case .elevated:
             layer.backgroundColor = (MD3.isDark ? MD3.surfaceContainerLow : MD3.surface).cgColor
-            layer.borderWidth = isSelected ? 1.5 : (MD3.isDark ? 1.0 : 0.5)
+            layer.borderWidth = isSelected ? 1.5 : (MD3.isDark ? 1.0 : 0)
             layer.borderColor = isSelected
                 ? MD3.primary.cgColor
-                : MD3.outlineVariant.withAlphaComponent(MD3.isDark ? 0.40 : 0.35).cgColor
+                : MD3.outlineVariant.withAlphaComponent(0.32).cgColor
             layer.shadowColor = NSColor.black.cgColor
-            layer.shadowOpacity = MD3.isDark ? 0.26 : 0.05
+            layer.shadowOpacity = MD3.isDark ? 0.28 : 0.06
             layer.shadowRadius = MD3.isDark ? 8 : 10
             layer.shadowOffset = CGSize(width: 0, height: -2)
         case .filled:
             layer.backgroundColor = (MD3.isDark ? MD3.surfaceContainer : MD3.surface).cgColor
-            layer.borderWidth = isSelected ? 1.5 : 0.5
+            layer.borderWidth = isSelected ? 1.5 : (MD3.isDark ? 0.5 : 0)
             layer.borderColor = isSelected
                 ? MD3.primary.cgColor
-                : MD3.outlineVariant.withAlphaComponent(MD3.isDark ? 0.25 : 0.22).cgColor
-            layer.shadowOpacity = 0
+                : MD3.outlineVariant.withAlphaComponent(0.24).cgColor
+            if !MD3.isDark && !isSelected {
+                layer.shadowColor = NSColor.black.cgColor
+                layer.shadowOpacity = 0.045
+                layer.shadowRadius = 8
+                layer.shadowOffset = CGSize(width: 0, height: -1.5)
+            } else {
+                layer.shadowOpacity = 0
+            }
         case .outlined:
-            layer.backgroundColor = (MD3.isDark ? MD3.surface : MD3.surface).cgColor
-            layer.borderColor = (isSelected ? MD3.primary : MD3.outlineVariant.withAlphaComponent(0.75)).cgColor
+            layer.backgroundColor = MD3.surface.cgColor
+            layer.borderColor = (isSelected ? MD3.primary : MD3.outlineVariant.withAlphaComponent(0.65)).cgColor
             layer.borderWidth = isSelected ? 1.5 : 1.0
             layer.shadowOpacity = 0
         }
@@ -1016,20 +1023,20 @@ final class MD3NodeTileView: NSView, MD3Themeable {
             nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
             subLabel.textColor = MD3.onSurfaceVariant
         } else if !isInteractive {
-            layer?.backgroundColor = MD3.surfaceContainerLow.cgColor
-            layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.35).cgColor
-            layer?.borderWidth = 1
+            layer?.backgroundColor = (MD3.isDark ? MD3.surfaceContainerLow : MD3.surfaceContainer).cgColor
+            layer?.borderColor = NSColor.clear.cgColor
+            layer?.borderWidth = 0
             nameLabel.textColor = MD3.onSurfaceVariant.withAlphaComponent(0.6)
             nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
             subLabel.textColor = MD3.onSurfaceVariant.withAlphaComponent(0.45)
         } else {
-            let baseBg = MD3.isDark ? MD3.surfaceContainerLow : MD3.surface
-            let bg = isHovered ? baseBg.applyingMD3StateLayer(tint: MD3.onSurface, opacity: 0.06) : baseBg
+            let baseBg = MD3.isDark ? MD3.surfaceContainer : MD3.surfaceContainer
+            let bg = isHovered ? baseBg.applyingMD3StateLayer(tint: MD3.primary, opacity: 0.08) : baseBg
             layer?.backgroundColor = bg.cgColor
             layer?.borderColor = (isHovered
-                ? MD3.outline.withAlphaComponent(0.55)
-                : MD3.outlineVariant.withAlphaComponent(0.5)).cgColor
-            layer?.borderWidth = 1
+                ? MD3.primary.withAlphaComponent(0.35)
+                : NSColor.clear).cgColor
+            layer?.borderWidth = isHovered ? 1 : 0
             nameLabel.textColor = MD3.onSurface
             nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
             subLabel.textColor = MD3.onSurfaceVariant

@@ -561,7 +561,7 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         let isDark = MD3.isDark
         if isSelected {
             let selectedBg = isDark
-                ? MD3.surfaceContainerHigh.mixed(with: MD3.primary, ratio: 0.08)
+                ? MD3.surfaceContainerHigh.mixed(with: MD3.primary, ratio: 0.10)
                 : MD3.primaryContainer.mixed(with: MD3.surface, ratio: 0.55)
             card.layer?.backgroundColor = selectedBg.cgColor
             card.layer?.borderColor = MD3.primary.cgColor
@@ -569,11 +569,16 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
             card.layer?.shadowOpacity = 0
         } else {
             let baseBg = isDark ? MD3.surfaceContainerLow : MD3.surface
-            let bg = isHovered ? baseBg.applyingMD3StateLayer(tint: MD3.onSurface, opacity: 0.05) : baseBg
+            let bg = isHovered ? baseBg.applyingMD3StateLayer(tint: MD3.primary, opacity: 0.04) : baseBg
             card.layer?.backgroundColor = bg.cgColor
-            card.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(isHovered ? 0.7 : 0.45).cgColor
-            card.layer?.borderWidth = 1
-            card.layer?.shadowOpacity = 0
+            card.layer?.borderColor = (isDark
+                ? MD3.outlineVariant.withAlphaComponent(isHovered ? 0.55 : 0.30)
+                : (isHovered ? MD3.primary.withAlphaComponent(0.28) : NSColor.clear)).cgColor
+            card.layer?.borderWidth = (isDark || isHovered) ? 1 : 0
+            card.layer?.shadowColor = NSColor.black.cgColor
+            card.layer?.shadowOpacity = isDark ? 0 : 0.05
+            card.layer?.shadowRadius = 8
+            card.layer?.shadowOffset = CGSize(width: 0, height: -1.5)
         }
 
         activeStatusLabel.textColor = MD3.success
