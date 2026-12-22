@@ -83,21 +83,21 @@ extension MainWindowController {
             levelButtons.append(btn)
         }
 
-        let clearButton = MD3Button()
-        clearButton.title = "清空"
-        clearButton.style = .outlined
-        clearButton.target = self
-        clearButton.action = #selector(clearLogsClicked)
-        clearButton.translatesAutoresizingMaskIntoConstraints = false
-        clearButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let copyButton = MD3Button.makeIconButton(
+            symbol: "doc.on.doc",
+            tooltip: "复制日志",
+            style: .icon,
+            target: self,
+            action: #selector(copyLogsClicked)
+        )
 
-        let copyButton = MD3Button()
-        copyButton.title = "复制"
-        copyButton.style = .outlined
-        copyButton.target = self
-        copyButton.action = #selector(copyLogsClicked)
-        copyButton.translatesAutoresizingMaskIntoConstraints = false
-        copyButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let clearButton = MD3Button.makeIconButton(
+            symbol: "trash",
+            tooltip: "清空日志",
+            style: .iconDestructive,
+            target: self,
+            action: #selector(clearLogsClicked)
+        )
 
         let levelStack = NSStackView(views: levelButtons)
         levelStack.orientation = .horizontal; levelStack.spacing = 4; levelStack.alignment = .centerY

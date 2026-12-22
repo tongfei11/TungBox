@@ -35,28 +35,27 @@ extension MainWindowController {
         nodesModeControl.translatesAutoresizingMaskIntoConstraints = false
         ConsoleControlLayout.configurePageTabs(nodesModeControl)
 
-        let addGroupButton = MD3Button()
-        addGroupButton.title = "+ 新建节点组"
-        addGroupButton.style = .outlined
-        addGroupButton.target = self
-        addGroupButton.action = #selector(showAddCustomNodeGroupDialog)
-        addGroupButton.translatesAutoresizingMaskIntoConstraints = false
-        addGroupButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let addGroupButton = MD3Button.makeIconButton(
+            symbol: "plus",
+            tooltip: "新建节点组",
+            style: .icon,
+            target: self,
+            action: #selector(showAddCustomNodeGroupDialog)
+        )
 
-        let testButton = MD3Button()
-        testButton.title = "⚡ 延迟测试"
-        testButton.style = .filled
-        testButton.target = self
-        testButton.action = #selector(testAllNodesClicked)
-        testButton.translatesAutoresizingMaskIntoConstraints = false
-        testButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let testButton = MD3Button.makeIconButton(
+            symbol: "bolt.fill",
+            tooltip: "全量延迟测试",
+            style: .iconPrimary,
+            target: self,
+            action: #selector(testAllNodesClicked)
+        )
 
         let spacer = NSView()
         spacer.translatesAutoresizingMaskIntoConstraints = false
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let topBar = NSStackView(views: [nodesModeControl, spacer, addGroupButton, testButton])
-        ConsoleControlLayout.equalizeActionWidths([addGroupButton, testButton])
         topBar.orientation = .horizontal
         topBar.spacing = 10
         topBar.alignment = .centerY

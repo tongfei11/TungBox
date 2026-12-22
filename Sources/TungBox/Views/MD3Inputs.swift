@@ -601,6 +601,9 @@ final class MD3Checkbox: NSControl, MD3Themeable {
     }
 
     override var intrinsicContentSize: NSSize {
+        if title.isEmpty {
+            return NSSize(width: 20, height: 24)
+        }
         let labelSize = labelField.intrinsicContentSize
         return NSSize(width: 18 + 8 + labelSize.width, height: 24)
     }

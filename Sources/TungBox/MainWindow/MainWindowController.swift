@@ -433,12 +433,14 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
         let consoleWindow = NSWindow(
             contentRect: NSRect(origin: .zero, size: ConsoleLayout.defaultContentSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: true
         )
         consoleWindow.title = "TungBox"
         consoleWindow.titleVisibility = .hidden
+        consoleWindow.titlebarAppearsTransparent = true
+        consoleWindow.isMovableByWindowBackground = true
         consoleWindow.isReleasedWhenClosed = false
         consoleWindow.center()
         self.window = consoleWindow
@@ -449,7 +451,6 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             self?.updateBackgroundAnimationState()
             self?.refreshVisibleConsoleUI()
         }
-        configureCenteredWindowTitle()
 
         let layout = FixedSidebarLayout()
         let tabView = ConsoleTabView()
@@ -753,11 +754,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
             title.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            title.topAnchor.constraint(equalTo: view.topAnchor, constant: 26),
+            title.topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
 
             nav.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             nav.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            nav.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 24),
+            nav.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 20),
 
             appVersionFooter.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             appVersionFooter.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),

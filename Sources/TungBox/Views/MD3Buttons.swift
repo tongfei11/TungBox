@@ -26,6 +26,34 @@ final class MD3Button: NSButton, MD3Themeable {
         case nav
         case destructive
         case segment
+        case icon
+        case iconPrimary
+        case iconDestructive
+    }
+
+    static func makeIconButton(
+        symbol: String,
+        tooltip: String,
+        style: ButtonStyle = .icon,
+        size: CGFloat = 36,
+        target: AnyObject?,
+        action: Selector
+    ) -> MD3Button {
+        let button = MD3Button()
+        button.title = ""
+        let config = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(config)
+        button.toolTip = tooltip
+        button.style = style
+        button.target = target
+        button.action = action
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: size),
+            button.heightAnchor.constraint(equalToConstant: size)
+        ])
+        return button
     }
 
     var style: ButtonStyle = .tonal {
@@ -243,7 +271,7 @@ final class MD3Button: NSButton, MD3Themeable {
             let disabledText = MD3.onSurface.withAlphaComponent(0.38)
             let disabledContainer = MD3.onSurface.withAlphaComponent(0.12)
             switch style {
-            case .filled, .tonal, .destructive:
+            case .filled, .tonal, .destructive, .icon, .iconPrimary, .iconDestructive:
                 return (disabledContainer, disabledText, .clear, 0)
             case .outlined:
                 return (.clear, disabledText, disabledContainer, 1.0)
@@ -288,13 +316,27 @@ final class MD3Button: NSButton, MD3Themeable {
             let isSelected = (self.state == .on)
             bg = NSColor.clear
             textCol = isSelected ? MD3.onPrimary : MD3.onSurfaceVariant
+        case .icon:
+            bg = MD3.isDark ? MD3.surfaceContainerHigh : MD3.surface
+            textCol = MD3.onSurface
+            if MD3.isDark {
+                borderCol = MD3.outlineVariant.withAlphaComponent(0.35)
+                borderWidth = 0.8
+            }
+        case .iconPrimary:
+            bg = MD3.primary
+            textCol = MD3.onPrimary
+        case .iconDestructive:
+            bg = MD3.errorContainer
+            textCol = MD3.onErrorContainer
         }
 
         let stateTint: NSColor = {
             switch style {
-            case .filled: return MD3.onPrimary
+            case .filled, .iconPrimary: return MD3.onPrimary
             case .outlined, .text: return MD3.primary
             case .segment: return self.state == .on ? MD3.onPrimary : MD3.onSurface
+            case .icon: return MD3.onSurface
             default: return textCol
             }
         }()
@@ -344,10 +386,15 @@ final class MD3Button: NSButton, MD3Themeable {
         layer.borderColor = colors.borderCol.cgColor
         layer.borderWidth = colors.borderWidth
 
-        if style == .filled && isEnabled && isHovered && !isPressed {
+        if (style == .filled || style == .iconPrimary) && isEnabled && !isPressed {
             layer.shadowColor = MD3.primary.cgColor
-            layer.shadowOpacity = MD3.isDark ? 0.32 : 0.22
-            layer.shadowRadius = 6
+            layer.shadowOpacity = isHovered ? (MD3.isDark ? 0.34 : 0.28) : (style == .iconPrimary ? 0.22 : 0)
+            layer.shadowRadius = isHovered ? 8 : 6
+            layer.shadowOffset = CGSize(width: 0, height: -2)
+        } else if (style == .icon || style == .iconDestructive) && isEnabled {
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = MD3.isDark ? 0.26 : (isHovered ? 0.12 : 0.08)
+            layer.shadowRadius = isHovered ? 10 : 8
             layer.shadowOffset = CGSize(width: 0, height: -2)
         } else {
             layer.shadowOpacity = 0
@@ -355,8 +402,11 @@ final class MD3Button: NSButton, MD3Themeable {
     }
 
     override var intrinsicContentSize: NSSize {
+        if style == .icon || style == .iconPrimary || style == .iconDestructive {
+            return NSSize(width: 36, height: 36)
+        }
         if title.isEmpty && !iconView.isHidden {
-            let h: CGFloat = 32
+            let h: CGFloat = 34
             return NSSize(width: h, height: h)
         }
         let labelSize = labelField.intrinsicContentSize

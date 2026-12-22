@@ -1,8 +1,8 @@
 import AppKit
 
 enum ConsoleLayout {
-    static let defaultContentSize = NSSize(width: 960, height: 600)
-    static let sidebarWidth: CGFloat = 140
+    static let defaultContentSize = NSSize(width: 1080, height: 700)
+    static let sidebarWidth: CGFloat = 156
 }
 
 /// Navigation is always visible. Avoid split-view collapse and restoration state.

@@ -110,19 +110,30 @@ extension MainWindowController {
     }
 
     func makeSettingsGeneralPage() -> NSView {
-        settingsLaunchAtLoginCheckbox.title = "开机自启动"
+        settingsLaunchAtLoginCheckbox.title = ""
         settingsLaunchAtLoginCheckbox.target = self
         settingsLaunchAtLoginCheckbox.action = #selector(settingsLaunchAtLoginChanged(_:))
         settingsLaunchAtLoginCheckbox.state = isLaunchAtLoginEnabled ? .on : .off
 
-        settingsStartSilentlyCheckbox.title = "静默启动 (只启动状态栏，不打开控制台UI)"
+        settingsStartSilentlyCheckbox.title = ""
         settingsStartSilentlyCheckbox.target = self
         settingsStartSilentlyCheckbox.action = #selector(settingsStartSilentlyChanged(_:))
         settingsStartSilentlyCheckbox.state = UserDefaults.standard.bool(forKey: "startSilently") ? .on : .off
 
+        let launchRow = settingsRow(
+            icon: "power",
+            title: "开机自启动",
+            subtitle: "登录 macOS 时自动启动 TungBox",
+            trailing: settingsLaunchAtLoginCheckbox
+        )
+        let silentRow = settingsRow(
+            icon: "eye.slash",
+            title: "静默启动",
+            subtitle: "仅在顶部状态栏后台运行，不自动弹出控制台窗口",
+            trailing: settingsStartSilentlyCheckbox
+        )
 
         // Subscription auto-refresh interval
-        let refreshLabel = settingsLabel("订阅自动刷新间隔")
         let refreshPopup = MD3PopUpButton()
         let intervals = SubscriptionRefreshSchedule.options
         refreshPopup.removeAllItems()
@@ -136,17 +147,17 @@ extension MainWindowController {
         refreshPopup.target = self
         refreshPopup.action = #selector(subscriptionRefreshIntervalChanged(_:))
         refreshPopup.translatesAutoresizingMaskIntoConstraints = false
-        refreshPopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        refreshPopup.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        refreshPopup.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        refreshPopup.widthAnchor.constraint(equalToConstant: 150).isActive = true
 
-        let refreshRow = NSStackView(views: [refreshLabel, refreshPopup])
-        refreshRow.orientation = .horizontal
-        refreshRow.alignment = .centerY
-        refreshRow.spacing = 12
-        refreshRow.translatesAutoresizingMaskIntoConstraints = false
+        let refreshRow = settingsRow(
+            icon: "arrow.triangle.2.circlepath",
+            title: "订阅自动刷新间隔",
+            subtitle: "按设定周期自动拉取最新订阅配置",
+            trailing: refreshPopup
+        )
 
         // 自动测速 interval / tolerance（写进 urltest outbound）
-        let urlTestIntervalLabel = settingsLabel("自动测速间隔")
         let urlTestIntervalPopup = MD3PopUpButton()
         urlTestIntervalPopup.removeAllItems()
         for minutes in TungBoxConfig.urlTestIntervalOptionsMinutes {
@@ -159,16 +170,16 @@ extension MainWindowController {
         urlTestIntervalPopup.target = self
         urlTestIntervalPopup.action = #selector(urlTestIntervalChanged(_:))
         urlTestIntervalPopup.translatesAutoresizingMaskIntoConstraints = false
-        urlTestIntervalPopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        urlTestIntervalPopup.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        urlTestIntervalPopup.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        urlTestIntervalPopup.widthAnchor.constraint(equalToConstant: 150).isActive = true
 
-        let urlTestIntervalRow = NSStackView(views: [urlTestIntervalLabel, urlTestIntervalPopup])
-        urlTestIntervalRow.orientation = .horizontal
-        urlTestIntervalRow.alignment = .centerY
-        urlTestIntervalRow.spacing = 12
-        urlTestIntervalRow.translatesAutoresizingMaskIntoConstraints = false
+        let urlTestIntervalRow = settingsRow(
+            icon: "timer",
+            title: "自动测速间隔",
+            subtitle: "「自动选择」组重新拨测节点延迟的周期",
+            trailing: urlTestIntervalPopup
+        )
 
-        let urlTestToleranceLabel = settingsLabel("自动测速容差 (ms)")
         let urlTestTolerancePopup = MD3PopUpButton()
         urlTestTolerancePopup.removeAllItems()
         for ms in TungBoxConfig.urlTestToleranceOptionsMs {
@@ -181,36 +192,23 @@ extension MainWindowController {
         urlTestTolerancePopup.target = self
         urlTestTolerancePopup.action = #selector(urlTestToleranceChanged(_:))
         urlTestTolerancePopup.translatesAutoresizingMaskIntoConstraints = false
-        urlTestTolerancePopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        urlTestTolerancePopup.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        urlTestTolerancePopup.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        urlTestTolerancePopup.widthAnchor.constraint(equalToConstant: 150).isActive = true
 
-        let urlTestToleranceRow = NSStackView(views: [urlTestToleranceLabel, urlTestTolerancePopup])
-        urlTestToleranceRow.orientation = .horizontal
-        urlTestToleranceRow.alignment = .centerY
-        urlTestToleranceRow.spacing = 12
-        urlTestToleranceRow.translatesAutoresizingMaskIntoConstraints = false
-
-        let urlTestHint = NSTextField(labelWithString: "「自动选择」组的 sing-box urltest 参数。间隔决定多久重新拨测一次；容差是当前节点比最快节点慢多少毫秒之内不切换，避免来回抖动。改动在下次刷新订阅后生效。")
-        urlTestHint.textColor = MD3.onSurfaceVariant
-        urlTestHint.font = .systemFont(ofSize: 12)
-        urlTestHint.lineBreakMode = .byWordWrapping
-        urlTestHint.maximumNumberOfLines = 0
-        urlTestHint.usesSingleLineMode = false
-        urlTestHint.cell?.wraps = true
-        urlTestHint.cell?.isScrollable = false
-        urlTestHint.translatesAutoresizingMaskIntoConstraints = false
-        urlTestHint.preferredMaxLayoutWidth = 520
-        registerThemeObserver { [weak urlTestHint] in
-            urlTestHint?.textColor = MD3.onSurfaceVariant
-        }
+        let urlTestToleranceRow = settingsRow(
+            icon: "speedometer",
+            title: "自动测速容差",
+            subtitle: "当前节点比最快节点慢于此阈值时不切换，减少抖动",
+            trailing: urlTestTolerancePopup
+        )
 
         return settingsPageStack([
-            settingsPanel(title: "软件启动配置", views: [
-                settingsLaunchAtLoginCheckbox,
-                settingsStartSilentlyCheckbox
-            ]),
-            settingsPanel(title: "订阅", views: [refreshRow]),
-            settingsPanel(title: "自动测速", views: [urlTestIntervalRow, urlTestToleranceRow, urlTestHint])
+            settingsGroupedCard(title: "软件启动", rows: [launchRow, silentRow]),
+            settingsGroupedCard(
+                title: "订阅与测速",
+                rows: [refreshRow, urlTestIntervalRow, urlTestToleranceRow],
+                footer: "测速参数写入「自动选择」组的 sing-box urltest 配置，改动将在下次刷新订阅后生效。"
+            )
         ])
     }
 
@@ -299,39 +297,216 @@ extension MainWindowController {
         return view
     }
 
-    func settingsPanel(title: String, views: [NSView]) -> NSView {
+    func settingsRowDivider() -> NSView {
+        let line = NSView()
+        line.wantsLayer = true
+        line.layer?.backgroundColor = MD3.outlineVariant.withAlphaComponent(0.32).cgColor
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        registerThemeObserver { [weak line] in
+            line?.layer?.backgroundColor = MD3.outlineVariant.withAlphaComponent(0.32).cgColor
+        }
+        return line
+    }
+
+    func settingsRow(icon: String, title: String, subtitle: String? = nil, trailing: NSView) -> NSView {
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconView = NSImageView()
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        if let img = NSImage(systemSymbolName: icon, accessibilityDescription: nil)?.withSymbolConfiguration(symbolConfig) {
+            img.isTemplate = true
+            iconView.image = img
+        }
+        iconView.contentTintColor = MD3.onSurfaceVariant
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        registerThemeObserver { [weak iconView] in
+            iconView?.contentTintColor = MD3.onSurfaceVariant
+        }
+
+        let titleLabel = NSTextField(labelWithString: title)
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        titleLabel.textColor = MD3.onSurface
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        registerThemeObserver { [weak titleLabel] in
+            titleLabel?.textColor = MD3.onSurface
+        }
+
+        let textStack = NSStackView(views: [titleLabel])
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        if let subtitle, !subtitle.isEmpty {
+            let subLabel = NSTextField(labelWithString: subtitle)
+            subLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+            subLabel.textColor = MD3.onSurfaceVariant
+            subLabel.lineBreakMode = .byTruncatingTail
+            subLabel.maximumNumberOfLines = 1
+            subLabel.translatesAutoresizingMaskIntoConstraints = false
+            registerThemeObserver { [weak subLabel] in
+                subLabel?.textColor = MD3.onSurfaceVariant
+            }
+            textStack.addArrangedSubview(subLabel)
+        }
+
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+        trailing.setContentHuggingPriority(.required, for: .horizontal)
+        trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        container.addSubview(iconView)
+        container.addSubview(textStack)
+        container.addSubview(trailing)
+
+        NSLayoutConstraint.activate([
+            container.heightAnchor.constraint(greaterThanOrEqualToConstant: subtitle == nil ? 44 : 52),
+
+            iconView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            iconView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            iconView.widthAnchor.constraint(equalToConstant: 20),
+            iconView.heightAnchor.constraint(equalToConstant: 20),
+
+            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
+            textStack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -16),
+
+            trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            trailing.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+        ])
+
+        return container
+    }
+
+    func settingsGroupedCard(title: String, rows: [NSView], footer: String? = nil) -> NSView {
+        let section = NSView()
+        section.translatesAutoresizingMaskIntoConstraints = false
+
+        let header = NSTextField(labelWithString: title)
+        header.font = .systemFont(ofSize: 13, weight: .semibold)
+        header.textColor = MD3.onSurfaceVariant
+        header.translatesAutoresizingMaskIntoConstraints = false
+        registerThemeObserver { [weak header] in
+            header?.textColor = MD3.onSurfaceVariant
+        }
+
         let panel = MD3Panel()
         panel.type = .filled
         panel.translatesAutoresizingMaskIntoConstraints = false
+
+        var arranged: [NSView] = []
+        for (index, row) in rows.enumerated() {
+            arranged.append(row)
+            if index < rows.count - 1 {
+                arranged.append(settingsRowDivider())
+            }
+        }
+
+        let stack = NSStackView(views: arranged)
+        stack.orientation = .vertical
+        stack.spacing = 6
+        stack.alignment = .width
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        panel.addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -10)
+        ])
+
+        section.addSubview(header)
+        section.addSubview(panel)
+
+        var constraints = [
+            header.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: 10),
+            header.trailingAnchor.constraint(equalTo: section.trailingAnchor, constant: -10),
+            header.topAnchor.constraint(equalTo: section.topAnchor),
+
+            panel.leadingAnchor.constraint(equalTo: section.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: section.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8)
+        ]
+
+        if let footer, !footer.isEmpty {
+            let footerLabel = NSTextField(labelWithString: footer)
+            footerLabel.font = .systemFont(ofSize: 11.5)
+            footerLabel.textColor = MD3.onSurfaceVariant
+            footerLabel.lineBreakMode = .byWordWrapping
+            footerLabel.maximumNumberOfLines = 0
+            footerLabel.usesSingleLineMode = false
+            footerLabel.cell?.wraps = true
+            footerLabel.cell?.isScrollable = false
+            footerLabel.translatesAutoresizingMaskIntoConstraints = false
+            registerThemeObserver { [weak footerLabel] in
+                footerLabel?.textColor = MD3.onSurfaceVariant
+            }
+            section.addSubview(footerLabel)
+            constraints.append(contentsOf: [
+                footerLabel.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: 12),
+                footerLabel.trailingAnchor.constraint(equalTo: section.trailingAnchor, constant: -12),
+                footerLabel.topAnchor.constraint(equalTo: panel.bottomAnchor, constant: 8),
+                footerLabel.bottomAnchor.constraint(equalTo: section.bottomAnchor)
+            ])
+        } else {
+            constraints.append(panel.bottomAnchor.constraint(equalTo: section.bottomAnchor))
+        }
+
+        NSLayoutConstraint.activate(constraints)
+        return section
+    }
+
+    func settingsPanel(title: String, views: [NSView]) -> NSView {
+        let section = NSView()
+        section.translatesAutoresizingMaskIntoConstraints = false
+
         let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 16, weight: .bold)
-        titleLabel.textColor = MD3.onSurface
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.textColor = MD3.onSurfaceVariant
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 1
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
         titleLabel.setContentHuggingPriority(.required, for: .vertical)
         titleLabel.setContentCompressionResistancePriority(.required, for: .vertical)
         registerThemeObserver { [weak titleLabel] in
-            titleLabel?.textColor = MD3.onSurface
+            titleLabel?.textColor = MD3.onSurfaceVariant
         }
+
+        let panel = MD3Panel()
+        panel.type = .filled
+        panel.translatesAutoresizingMaskIntoConstraints = false
+
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.spacing = 12
         stack.alignment = .leading
         stack.translatesAutoresizingMaskIntoConstraints = false
-        panel.addSubview(titleLabel)
         panel.addSubview(stack)
+
+        section.addSubview(titleLabel)
+        section.addSubview(panel)
+
         NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
-            titleLabel.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
-            titleLabel.topAnchor.constraint(equalTo: panel.topAnchor, constant: 18),
-            titleLabel.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
-            stack.leadingAnchor.constraint(equalTo: titleLabel.leadingAnchor),
+            titleLabel.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: 10),
+            titleLabel.trailingAnchor.constraint(equalTo: section.trailingAnchor, constant: -10),
+            titleLabel.topAnchor.constraint(equalTo: section.topAnchor),
+
+            panel.leadingAnchor.constraint(equalTo: section.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: section.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 8),
+            panel.bottomAnchor.constraint(equalTo: section.bottomAnchor),
+
+            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: panel.trailingAnchor, constant: -20),
-            stack.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -18)
+            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -16)
         ])
-        return panel
+        return section
     }
 
     func settingsButton(title: String, action: Selector, style: MD3Button.ButtonStyle = .filled) -> MD3Button {
