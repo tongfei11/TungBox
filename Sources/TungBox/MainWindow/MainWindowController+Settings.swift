@@ -230,13 +230,15 @@ extension MainWindowController {
         let notCNRow = settingsRow(icon: "globe.americas", title: "geosite-geolocation-!cn", subtitle: "非中国大陆域名集", trailing: ruleSetGeolocationNotCNURLField)
 
         let saveRuleSetButton = settingsButton(title: "保存规则集地址", action: #selector(saveRuleSetURLsClicked))
-        let saveSpacer = NSView()
-        saveSpacer.translatesAutoresizingMaskIntoConstraints = false
-        saveSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let saveRow = NSStackView(views: [saveRuleSetButton, saveSpacer])
-        saveRow.orientation = .horizontal
-        saveRow.alignment = .centerY
+        let saveRow = NSView()
         saveRow.translatesAutoresizingMaskIntoConstraints = false
+        saveRow.addSubview(saveRuleSetButton)
+        NSLayoutConstraint.activate([
+            saveRuleSetButton.leadingAnchor.constraint(equalTo: saveRow.leadingAnchor, constant: 34),
+            saveRuleSetButton.topAnchor.constraint(equalTo: saveRow.topAnchor, constant: 6),
+            saveRuleSetButton.bottomAnchor.constraint(equalTo: saveRow.bottomAnchor, constant: -4),
+            saveRuleSetButton.trailingAnchor.constraint(lessThanOrEqualTo: saveRow.trailingAnchor)
+        ])
 
         let refreshRuleSetsButton = settingsButton(title: "刷新规则集", action: #selector(refreshRuleSetsManuallyClicked), style: .filled)
         let clearRuleSetsButton = settingsButton(title: "清空规则集缓存", action: #selector(clearRuleSetCacheClicked), style: .outlined)

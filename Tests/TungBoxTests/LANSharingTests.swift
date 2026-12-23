@@ -264,6 +264,29 @@ final class LANSharingTests: XCTestCase {
         XCTAssertEqual(stopAndClearCount, 1)
     }
 
+    func testHumanReadableInterfaceNamesMapWiFiAndWiredAndBridge() {
+        XCTAssertEqual(
+            LANNetworkInfo.humanReadableInterfaceName(bsdName: "en0", interfaceType: "IEEE80211", localizedName: "Wi-Fi"),
+            "Wi-Fi"
+        )
+        XCTAssertEqual(
+            LANNetworkInfo.humanReadableInterfaceName(bsdName: "en5", interfaceType: "Ethernet", localizedName: "USB 10/100/1000 LAN"),
+            "USB 有线"
+        )
+        XCTAssertEqual(
+            LANNetworkInfo.humanReadableInterfaceName(bsdName: "en4", interfaceType: "Ethernet", localizedName: "Thunderbolt Ethernet"),
+            "雷雳有线"
+        )
+        XCTAssertEqual(
+            LANNetworkInfo.humanReadableInterfaceName(bsdName: "en1", interfaceType: "Ethernet", localizedName: "Ethernet"),
+            "有线网络"
+        )
+        XCTAssertEqual(
+            LANNetworkInfo.humanReadableInterfaceName(bsdName: "bridge100", interfaceType: "Bridge", localizedName: "Bridge"),
+            "网桥"
+        )
+    }
+
     func testTrayActiveStateIncludesLANProxyAndConsolePagesAreContiguous() {
         XCTAssertTrue(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: true))
         XCTAssertFalse(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: false))

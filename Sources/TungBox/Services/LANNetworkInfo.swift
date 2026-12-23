@@ -1,8 +1,10 @@
 import Darwin
 import Foundation
+import SystemConfiguration
 
 struct LANInterfaceAddress: Equatable, Sendable {
     let interface: String
+    let displayName: String
     let ip: String
     let isPrimary: Bool
 }
@@ -15,6 +17,7 @@ enum LANNetworkInfo {
         guard getifaddrs(&ifaddrPointer) == 0, let first = ifaddrPointer else { return [] }
         defer { freeifaddrs(ifaddrPointer) }
 
+        let interfaceNames = systemInterfaceDisplayNames()
         var results: [LANInterfaceAddress] = []
         var seen = Set<String>()
         var cursor: UnsafeMutablePointer<ifaddrs>? = first
@@ -45,6 +48,7 @@ enum LANNetworkInfo {
             guard !ip.isEmpty, !ip.hasPrefix("169.254."), seen.insert("\(name):\(ip)").inserted else { continue }
             results.append(LANInterfaceAddress(
                 interface: name,
+                displayName: interfaceNames[name] ?? fallbackDisplayName(for: name),
                 ip: ip,
                 isPrimary: primaryInterface == name
             ))
@@ -55,6 +59,53 @@ enum LANNetworkInfo {
             if lhs.interface != rhs.interface { return lhs.interface < rhs.interface }
             return lhs.ip < rhs.ip
         }
+    }
+
+    static func systemInterfaceDisplayNames() -> [String: String] {
+        guard let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] else { return [:] }
+        var result: [String: String] = [:]
+        for iface in interfaces {
+            guard let bsdName = SCNetworkInterfaceGetBSDName(iface) as String? else { continue }
+            let type = SCNetworkInterfaceGetInterfaceType(iface) as String?
+            let localized = SCNetworkInterfaceGetLocalizedDisplayName(iface) as String?
+            result[bsdName] = humanReadableInterfaceName(bsdName: bsdName, interfaceType: type, localizedName: localized)
+        }
+        return result
+    }
+
+    static func humanReadableInterfaceName(
+        bsdName: String,
+        interfaceType: String?,
+        localizedName: String?
+    ) -> String {
+        let lowerName = (localizedName ?? "").lowercased()
+        if interfaceType == (kSCNetworkInterfaceTypeIEEE80211 as String)
+            || lowerName.contains("wi-fi")
+            || lowerName.contains("wifi")
+            || lowerName.contains("airport") {
+            return "Wi-Fi"
+        }
+        if bsdName.hasPrefix("bridge") || lowerName.contains("bridge") || lowerName.contains("网桥") {
+            return "网桥"
+        }
+        if lowerName.contains("usb") {
+            return "USB 有线"
+        }
+        if lowerName.contains("thunderbolt") || lowerName.contains("雷雳") {
+            return "雷雳有线"
+        }
+        if interfaceType == (kSCNetworkInterfaceTypeEthernet as String)
+            || lowerName.contains("ethernet")
+            || lowerName.contains("lan")
+            || lowerName.contains("以太网") {
+            return "有线网络"
+        }
+        return fallbackDisplayName(for: bsdName)
+    }
+
+    private static func fallbackDisplayName(for bsdName: String) -> String {
+        if bsdName.hasPrefix("bridge") { return "网桥" }
+        return "有线网络"
     }
 
     /// Returns all IPv4/IPv6 addresses assigned to the local host for self-traffic filtering.

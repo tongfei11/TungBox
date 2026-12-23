@@ -758,7 +758,7 @@ extension MainWindowController {
             ipPopup.isEnabled = false
         } else {
             for addr in lanAddresses {
-                let suffix = addr.isPrimary ? " (\(addr.interface) · 默认)" : " (\(addr.interface))"
+                let suffix = addr.isPrimary ? " (\(addr.displayName) · 默认)" : " (\(addr.displayName))"
                 ipPopup.addItem(withTitle: "\(addr.ip)\(suffix)")
             }
             if let idx = lanAddresses.firstIndex(where: { $0.ip == activeIP }) {
@@ -826,39 +826,47 @@ extension MainWindowController {
         cmdLabel.lineBreakMode = .byCharWrapping
         cmdLabel.maximumNumberOfLines = 0
         cmdLabel.usesSingleLineMode = false
+        cmdLabel.cell?.wraps = true
         self.lanShellCommandLabel = cmdLabel
 
-        let cmdBox = LANCodeSurfaceView()
-        cmdBox.addSubview(cmdLabel)
-        NSLayoutConstraint.activate([
-            cmdLabel.leadingAnchor.constraint(equalTo: cmdBox.leadingAnchor, constant: 10),
-            cmdLabel.trailingAnchor.constraint(equalTo: cmdBox.trailingAnchor, constant: -10),
-            cmdLabel.topAnchor.constraint(equalTo: cmdBox.topAnchor, constant: 8),
-            cmdLabel.bottomAnchor.constraint(equalTo: cmdBox.bottomAnchor, constant: -8),
-            cmdBox.widthAnchor.constraint(equalToConstant: 320)
-        ])
-
         let copyCmdBtn = MD3Button.makeIconButton(
-            symbol: "terminal",
+            symbol: "doc.on.doc",
             tooltip: "复制终端代理命令",
             style: .icon,
             target: self,
             action: #selector(copyLANShellCommandClicked)
         )
 
-        let cmdTrailing = NSStackView(views: [cmdBox, copyCmdBtn])
-        cmdTrailing.orientation = .horizontal
-        cmdTrailing.alignment = .centerY
-        cmdTrailing.spacing = 8
-        cmdTrailing.translatesAutoresizingMaskIntoConstraints = false
-
-        let cmdRow = makeLANRow(
+        let cmdHeaderRow = makeLANRow(
             icon: "apple.terminal",
             title: "终端环境变量",
             subtitle: "适用于同局域网内的终端 / curl / git",
-            trailing: cmdTrailing,
-            alignTop: true
+            trailing: copyCmdBtn
         )
+
+        let cmdBox = LANCodeSurfaceView()
+        cmdBox.addSubview(cmdLabel)
+        NSLayoutConstraint.activate([
+            cmdLabel.leadingAnchor.constraint(equalTo: cmdBox.leadingAnchor, constant: 12),
+            cmdLabel.trailingAnchor.constraint(equalTo: cmdBox.trailingAnchor, constant: -12),
+            cmdLabel.topAnchor.constraint(equalTo: cmdBox.topAnchor, constant: 9),
+            cmdLabel.bottomAnchor.constraint(equalTo: cmdBox.bottomAnchor, constant: -9)
+        ])
+
+        let cmdRow = NSView()
+        cmdRow.translatesAutoresizingMaskIntoConstraints = false
+        cmdRow.addSubview(cmdHeaderRow)
+        cmdRow.addSubview(cmdBox)
+        NSLayoutConstraint.activate([
+            cmdHeaderRow.leadingAnchor.constraint(equalTo: cmdRow.leadingAnchor),
+            cmdHeaderRow.trailingAnchor.constraint(equalTo: cmdRow.trailingAnchor),
+            cmdHeaderRow.topAnchor.constraint(equalTo: cmdRow.topAnchor),
+
+            cmdBox.leadingAnchor.constraint(equalTo: cmdRow.leadingAnchor, constant: 34),
+            cmdBox.trailingAnchor.constraint(equalTo: cmdRow.trailingAnchor),
+            cmdBox.topAnchor.constraint(equalTo: cmdHeaderRow.bottomAnchor, constant: 4),
+            cmdBox.bottomAnchor.constraint(equalTo: cmdRow.bottomAnchor, constant: -6)
+        ])
 
         let infoCard = makeLANGroupedCard(
             title: "接入信息",
@@ -951,13 +959,15 @@ extension MainWindowController {
         saveButton.translatesAutoresizingMaskIntoConstraints = false
         saveButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
-        let saveSpacer = NSView()
-        saveSpacer.translatesAutoresizingMaskIntoConstraints = false
-        saveSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let saveRow = NSStackView(views: [saveButton, saveSpacer])
-        saveRow.orientation = .horizontal
-        saveRow.alignment = .centerY
+        let saveRow = NSView()
         saveRow.translatesAutoresizingMaskIntoConstraints = false
+        saveRow.addSubview(saveButton)
+        NSLayoutConstraint.activate([
+            saveButton.leadingAnchor.constraint(equalTo: saveRow.leadingAnchor, constant: 34),
+            saveButton.topAnchor.constraint(equalTo: saveRow.topAnchor, constant: 6),
+            saveButton.bottomAnchor.constraint(equalTo: saveRow.bottomAnchor, constant: -4),
+            saveButton.trailingAnchor.constraint(lessThanOrEqualTo: saveRow.trailingAnchor)
+        ])
 
         let configCard = makeLANGroupedCard(
             title: "端口与身份认证",
