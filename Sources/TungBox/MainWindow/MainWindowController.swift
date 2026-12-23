@@ -440,7 +440,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         consoleWindow.title = "TungBox"
         consoleWindow.titleVisibility = .hidden
         consoleWindow.titlebarAppearsTransparent = true
-        consoleWindow.isMovableByWindowBackground = true
+        consoleWindow.isMovableByWindowBackground = false
         consoleWindow.isReleasedWhenClosed = false
         consoleWindow.center()
         self.window = consoleWindow
