@@ -490,7 +490,50 @@ extension MainWindowController {
             refreshLANNetworkInfo(forceARP: true)
         }
         probeLANHostnamesIfNeeded()
+        if !lanDeviceTracker.snapshots().online.isEmpty {
+            triggerLANActiveDiscovery()
+        }
         refreshLANPageIfVisible()
+    }
+
+    func triggerLANActiveDiscovery(force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        if !force, now - lastLANActiveDiscoveryTime < 45 { return }
+        lastLANActiveDiscoveryTime = now
+
+        if lanBonjourDiscovery == nil {
+            let discovery = LANBonjourDiscovery()
+            discovery.onDeviceDiscovered = { [weak self] ip, identity in
+                guard let self else { return }
+                if self.lanDeviceTracker.recordDiscoveredIdentity(ip: ip, identity: identity) {
+                    self.persistLANDevices(force: false)
+                    self.refreshLANPageIfVisible()
+                }
+            }
+            lanBonjourDiscovery = discovery
+        }
+        lanBonjourDiscovery?.startScan(duration: 8.0)
+
+        guard !isProbingLANSSDP else { return }
+        isProbingLANSSDP = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let discovered = LANSSDPDiscovery.discoverDevices(listenDuration: 2.0)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isProbingLANSSDP = false
+                guard !discovered.isEmpty else { return }
+                var changed = false
+                for (ip, identity) in discovered {
+                    if self.lanDeviceTracker.recordDiscoveredIdentity(ip: ip, identity: identity) {
+                        changed = true
+                    }
+                }
+                if changed {
+                    self.persistLANDevices(force: false)
+                    self.refreshLANPageIfVisible()
+                }
+            }
+        }
     }
 
     private func probeLANHostnamesIfNeeded() {
@@ -1328,7 +1371,8 @@ extension MainWindowController {
 
     @objc func refreshLANAddressesClicked() {
         refreshLANNetworkInfo(forceARP: true)
-        showToast("已刷新本机局域网地址")
+        triggerLANActiveDiscovery(force: true)
+        showToast("已刷新本机局域网地址与设备信息")
     }
 
     @objc func copyLANProxyAddressClicked() {

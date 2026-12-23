@@ -134,7 +134,18 @@ enum LANDeviceIdentifier {
             // Huawei
             "00:e0:fc": ("华为设备", .iphone),
             "48:46:fb": ("华为设备", .iphone),
-            "70:72:3c": ("华为设备", .iphone)
+            "70:72:3c": ("华为设备", .iphone),
+            // Microsoft / Xbox
+            "28:18:78": ("Xbox", .console),
+            "50:1a:c5": ("Microsoft 设备", .desktop),
+            "7c:1e:52": ("Microsoft 设备", .desktop),
+            // Synology NAS
+            "00:11:32": ("Synology NAS", .other),
+            "90:09:d0": ("Synology NAS", .other),
+            // Samsung
+            "00:1a:8a": ("三星设备", .iphone),
+            "50:01:bb": ("三星设备", .iphone),
+            "8c:77:12": ("三星设备", .iphone)
         ]
 
         if let hit = ouiTable[prefix] {

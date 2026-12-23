@@ -100,6 +100,8 @@ extension MainWindowController {
                 isTunEnabled = false
                 isSystemProxyEnabled = false
                 lanSharingMode = .off
+                lanBonjourDiscovery?.stop()
+                lanBonjourDiscovery = nil
                 lanDeviceTracker.resetTransientState()
                 persistLANDevices(force: true)
             },

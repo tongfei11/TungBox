@@ -93,6 +93,7 @@ final class LANDeviceTracker {
     static let defaultOnlineGraceInterval: TimeInterval = 20
 
     private var recordsByIP: [String: LANDeviceRecord] = [:]
+    private var discoveredIdentitiesByIP: [String: LANDeviceIdentity] = [:]
     private var activeConnectionsByIP: [String: Int] = [:]
     private var uploadSpeedByIP: [String: Int] = [:]
     private var downloadSpeedByIP: [String: Int] = [:]
@@ -180,10 +181,17 @@ final class LANDeviceTracker {
 
             let resolvedMAC = arpTable[ip]
             let access = accessTypeByIP[ip] ?? .proxy
-            let inferred = LANDeviceIdentifier.identify(
+            let passiveInferred = LANDeviceIdentifier.identify(
                 domains: destinationsByIP[ip] ?? [],
                 mac: resolvedMAC ?? recordsByIP[ip]?.mac
             )
+            let cachedDiscovered = discoveredIdentitiesByIP[ip]
+            let inferred: LANDeviceIdentity?
+            if let cachedDiscovered, let passiveInferred {
+                inferred = cachedDiscovered.confidence >= passiveInferred.confidence ? cachedDiscovered : passiveInferred
+            } else {
+                inferred = cachedDiscovered ?? passiveInferred
+            }
 
             if var existing = recordsByIP[ip] {
                 if let resolvedMAC, existing.mac != resolvedMAC {
@@ -249,14 +257,24 @@ final class LANDeviceTracker {
     }
 
     @discardableResult
-    func updateResolvedHostname(ip: String, hostname: String) -> Bool {
-        guard var record = recordsByIP[ip],
-              let identity = LANDeviceIdentifier.identifyFromHostname(hostname) else { return false }
+    func recordDiscoveredIdentity(ip: String, identity: LANDeviceIdentity) -> Bool {
+        if let existingCached = discoveredIdentitiesByIP[ip], existingCached.confidence > identity.confidence {
+            // Keep higher-confidence cached identity.
+        } else {
+            discoveredIdentitiesByIP[ip] = identity
+        }
+        guard var record = recordsByIP[ip] else { return false }
         let changed = applyDetectedIdentity(identity, to: &record)
         if changed {
             recordsByIP[ip] = record
         }
         return changed
+    }
+
+    @discardableResult
+    func updateResolvedHostname(ip: String, hostname: String) -> Bool {
+        guard let identity = LANDeviceIdentifier.identifyFromHostname(hostname) else { return false }
+        return recordDiscoveredIdentity(ip: ip, identity: identity)
     }
 
     private func applyDetectedIdentity(_ identity: LANDeviceIdentity, to record: inout LANDeviceRecord) -> Bool {

@@ -388,6 +388,74 @@ final class LANSharingTests: XCTestCase {
         XCTAssertEqual(manual?.icon, .desktop)
     }
 
+    func testBonjourAndSSDPParsingAndDiscoveryCachePrecedence() throws {
+        // 1. Bonjour companion-link with Apple model code.
+        let iphone = try XCTUnwrap(LANBonjourDiscovery.parseIdentity(
+            serviceType: "_companion-link._tcp.",
+            serviceName: "Thomas的iPhone",
+            txtRecords: ["rpMd": "iPhone16,2"]
+        ))
+        XCTAssertEqual(iphone.name, "Thomas的iPhone")
+        XCTAssertEqual(iphone.icon, .iphone)
+        XCTAssertEqual(iphone.confidence, 110)
+
+        let mac = try XCTUnwrap(LANBonjourDiscovery.parseIdentity(
+            serviceType: "_device-info._tcp.",
+            serviceName: "MacBook-Pro",
+            txtRecords: ["model": "Mac15,3"]
+        ))
+        XCTAssertEqual(mac.name, "MacBook-Pro")
+        XCTAssertEqual(mac.icon, .laptop)
+
+        let cast = try XCTUnwrap(LANBonjourDiscovery.parseIdentity(
+            serviceType: "_googlecast._tcp.",
+            serviceName: "Chromecast-1234",
+            txtRecords: ["fn": "客厅电视", "md": "Chromecast"]
+        ))
+        XCTAssertEqual(cast.name, "客厅电视")
+        XCTAssertEqual(cast.icon, .other)
+
+        // 2. SSDP header parsing & private URL validation.
+        let ssdpResponse = """
+        HTTP/1.1 200 OK\r
+        LOCATION: http://192.168.22.90:8060/description.xml\r
+        ST: upnp:rootdevice\r
+        """
+        let headers = LANSSDPDiscovery.parseSSDPHeaders(ssdpResponse)
+        XCTAssertEqual(headers["location"], "http://192.168.22.90:8060/description.xml")
+        XCTAssertTrue(LANSSDPDiscovery.isAllowedPrivateLocationURL(URL(string: "http://192.168.22.90:8060/desc.xml")!))
+        XCTAssertTrue(LANSSDPDiscovery.isAllowedPrivateLocationURL(URL(string: "http://10.0.0.5:49152/desc.xml")!))
+        XCTAssertFalse(LANSSDPDiscovery.isAllowedPrivateLocationURL(URL(string: "http://1.1.1.1/desc.xml")!))
+        XCTAssertFalse(LANSSDPDiscovery.isAllowedPrivateLocationURL(URL(string: "file:///etc/passwd")!))
+
+        // 3. UPnP XML parsing.
+        let ps5XML = """
+        <root><device><friendlyName>PlayStation 5</friendlyName><manufacturer>Sony</manufacturer><modelName>PS5</modelName></device></root>
+        """
+        let ps5 = try XCTUnwrap(LANSSDPDiscovery.parseUPnPDeviceXML(ps5XML))
+        XCTAssertEqual(ps5.name, "PlayStation 5")
+        XCTAssertEqual(ps5.icon, .console)
+        XCTAssertEqual(ps5.confidence, 105)
+
+        // 4. Pre-discovered Bonjour identity applies immediately when client first connects.
+        let tracker = LANDeviceTracker()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        _ = tracker.recordDiscoveredIdentity(ip: "192.168.22.121", identity: iphone)
+        tracker.update(
+            connectionsByPort: [
+                TungBoxConfig.userClashAPIPort: [
+                    ConnectionInfo(id: "c1", network: "tcp", status: "成功", source: "192.168.22.121:55555", destination: "gateway.icloud.com:443", rule: "MATCH", outbound: "proxy", upload: 100, download: 200, inboundTag: "lan-mixed-in")
+                ]
+            ],
+            localIPs: ["127.0.0.1", "192.168.22.21"],
+            arpTable: ["192.168.22.121": "02:0d:98:b5:85:c1"],
+            now: t0
+        )
+        let snap = tracker.snapshot(forIP: "192.168.22.121", now: t0)
+        XCTAssertEqual(snap?.displayName, "Thomas的iPhone")
+        XCTAssertEqual(snap?.icon, .iphone)
+    }
+
     func testTrayActiveStateIncludesLANProxyAndConsolePagesAreContiguous() {
         XCTAssertTrue(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: true))
         XCTAssertFalse(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: false))

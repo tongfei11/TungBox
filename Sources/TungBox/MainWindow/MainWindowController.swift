@@ -196,6 +196,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var lanSelectedIP: String?
     var lanARPTable: [String: String] = [:]
     var lanHostnameProbeTimes: [String: TimeInterval] = [:]
+    var lanBonjourDiscovery: LANBonjourDiscovery?
+    var lastLANActiveDiscoveryTime: TimeInterval = 0
+    var isProbingLANSSDP = false
     var lastLANARPProbeTime: TimeInterval = 0
     var lastLANDevicesPersistTime: TimeInterval = 0
     var isProbingLANNetwork = false
@@ -588,6 +591,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         lanMasterListStack = nil
         lanDetailContainer = nil
         lanRenderedSelection = nil
+        lanBonjourDiscovery?.stop()
+        lanBonjourDiscovery = nil
         lanProxySwitch = nil
         lanProxyStatusChip = nil
         lanPortField = nil
@@ -905,6 +910,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         }
         if targetPage == .lan {
             refreshLANNetworkInfo(forceARP: true)
+            triggerLANActiveDiscovery()
             refreshLANPage()
             if isProxyRuntimeRunning() {
                 refreshConnections(showErrors: false)
