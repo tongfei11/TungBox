@@ -1,6 +1,100 @@
 import AppKit
 import Foundation
 
+// MARK: - MD3 Instant Hover Tooltip
+
+@MainActor
+private final class MD3HoverTooltipPanel {
+    private let panel: NSPanel
+
+    init(text: String, anchor: NSView) {
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 11.5, weight: .medium)
+        label.textColor = MD3.inverseOnSurface
+        label.alignment = .center
+        label.translatesAutoresizingMaskIntoConstraints = false
+
+        let textSize = (text as NSString).size(withAttributes: [.font: label.font!])
+        let bubbleW = ceil(textSize.width) + 18
+        let bubbleH: CGFloat = 26
+        let shadowPad: CGFloat = 8
+        let panelSize = NSSize(width: bubbleW + shadowPad * 2, height: bubbleH + shadowPad * 2)
+
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: panelSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.ignoresMouseEvents = true
+        panel.level = .floating
+        panel.isReleasedWhenClosed = false
+        self.panel = panel
+
+        let root = NSView(frame: NSRect(origin: .zero, size: panelSize))
+        root.wantsLayer = true
+        panel.contentView = root
+
+        let bubble = NSView()
+        bubble.wantsLayer = true
+        bubble.shadow = NSShadow()
+        bubble.layer?.backgroundColor = MD3.inverseSurface.cgColor
+        bubble.layer?.cornerRadius = 8
+        bubble.layer?.shadowColor = NSColor.black.cgColor
+        bubble.layer?.shadowOpacity = MD3.isDark ? 0.36 : 0.18
+        bubble.layer?.shadowRadius = 8
+        bubble.layer?.shadowOffset = CGSize(width: 0, height: -2)
+        bubble.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(bubble)
+        bubble.addSubview(label)
+
+        NSLayoutConstraint.activate([
+            bubble.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: shadowPad),
+            bubble.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -shadowPad),
+            bubble.topAnchor.constraint(equalTo: root.topAnchor, constant: shadowPad),
+            bubble.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -shadowPad),
+
+            label.centerXAnchor.constraint(equalTo: bubble.centerXAnchor),
+            label.centerYAnchor.constraint(equalTo: bubble.centerYAnchor)
+        ])
+
+        if let window = anchor.window {
+            let anchorInWindow = anchor.convert(anchor.bounds, to: nil)
+            let anchorOnScreen = window.convertToScreen(anchorInWindow)
+            let screenFrame = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+            var originX = anchorOnScreen.midX - panelSize.width / 2
+            originX = max(screenFrame.minX + 4, min(originX, screenFrame.maxX - 4 - panelSize.width))
+
+            let gap: CGFloat = 4
+            var originY = anchorOnScreen.minY - gap - bubbleH - shadowPad
+            if originY < screenFrame.minY + 4 {
+                originY = anchorOnScreen.maxY + gap - shadowPad
+            }
+            panel.setFrameOrigin(NSPoint(x: originX, y: originY))
+            window.addChildWindow(panel, ordered: .above)
+        }
+    }
+
+    func show() {
+        panel.alphaValue = 0
+        panel.orderFront(nil)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.14
+            context.timingFunction = MD3Motion.emphasizedDecelerate
+            panel.animator().alphaValue = 1
+        }
+    }
+
+    func close() {
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+    }
+}
+
 // MARK: - MD3 Button Cell
 final class MD3ButtonCell: NSButtonCell {
     override func drawTitle(_ title: NSAttributedString, withFrame frame: NSRect, in controlView: NSView) -> NSRect {
@@ -26,7 +120,46 @@ final class MD3Button: NSButton, MD3Themeable {
         case nav
         case destructive
         case segment
+        case icon
+        case iconPrimary
+        case iconDestructive
     }
+
+    static func makeIconButton(
+        symbol: String,
+        tooltip: String,
+        style: ButtonStyle = .icon,
+        size: CGFloat = ConsoleControlLayout.actionHeight,
+        target: AnyObject?,
+        action: Selector
+    ) -> MD3Button {
+        let button = MD3Button()
+        button.title = ""
+        let config = NSImage.SymbolConfiguration(pointSize: 14.5, weight: .medium)
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(config)
+        button.hoverTooltip = tooltip
+        button.style = style
+        button.target = target
+        button.action = action
+        button.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: size),
+            button.heightAnchor.constraint(equalToConstant: size)
+        ])
+        return button
+    }
+
+    var hoverTooltip: String? {
+        didSet {
+            if hoverTooltip == nil {
+                dismissHoverTooltip()
+            }
+        }
+    }
+
+    private var tooltipWorkItem: DispatchWorkItem?
+    private var activeTooltipPanel: MD3HoverTooltipPanel?
 
     var style: ButtonStyle = .tonal {
         didSet {
@@ -84,6 +217,17 @@ final class MD3Button: NSButton, MD3Themeable {
         }
     }
 
+    override var isEnabled: Bool {
+        didSet {
+            if !isEnabled {
+                isHovered = false
+                isPressed = false
+            }
+            updateColors()
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
     private var isHovered = false {
         didSet {
             updateColors()
@@ -91,6 +235,9 @@ final class MD3Button: NSButton, MD3Themeable {
     }
     private var isPressed = false {
         didSet {
+            if style != .segment {
+                MD3Motion.animatePress(self, pressed: isPressed)
+            }
             updateColors()
         }
     }
@@ -202,29 +349,72 @@ final class MD3Button: NSButton, MD3Themeable {
     }
 
     override func resetCursorRects() {
-        guard !isBlockedByMD3Dialog else { return }
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
         addCursorRect(bounds, cursor: .pointingHand)
     }
 
+    private func scheduleHoverTooltip() {
+        dismissHoverTooltip()
+        guard let text = hoverTooltip, !text.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.isHovered, !self.isPressed, !self.isBlockedByMD3Dialog, self.window != nil else { return }
+            let panel = MD3HoverTooltipPanel(text: text, anchor: self)
+            self.activeTooltipPanel = panel
+            panel.show()
+        }
+        tooltipWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22, execute: work)
+    }
+
+    private func dismissHoverTooltip() {
+        tooltipWorkItem?.cancel()
+        tooltipWorkItem = nil
+        activeTooltipPanel?.close()
+        activeTooltipPanel = nil
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            dismissHoverTooltip()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func mouseEntered(with event: NSEvent) {
-        guard !isBlockedByMD3Dialog else { return }
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
 
         isHovered = true
+        scheduleHoverTooltip()
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
         isPressed = false
+        dismissHoverTooltip()
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        dismissHoverTooltip()
         isPressed = true
         super.mouseDown(with: event)
         isPressed = false
     }
 
     private func getColors() -> (bg: NSColor, textCol: NSColor, borderCol: NSColor, borderWidth: CGFloat) {
-        let isDark = MD3.isDark
+        if !isEnabled {
+            let disabledText = MD3.onSurface.withAlphaComponent(0.38)
+            let disabledContainer = MD3.onSurface.withAlphaComponent(0.12)
+            switch style {
+            case .filled, .tonal, .destructive, .icon, .iconPrimary, .iconDestructive:
+                return (disabledContainer, disabledText, .clear, 0)
+            case .outlined:
+                return (.clear, disabledText, disabledContainer, 1.0)
+            case .text, .nav, .segment:
+                return (.clear, disabledText, .clear, 0)
+            }
+        }
+
         var bg = NSColor.clear
         var textCol = MD3.onSurface
         var borderCol = NSColor.clear
@@ -235,8 +425,8 @@ final class MD3Button: NSButton, MD3Themeable {
             bg = MD3.primary
             textCol = MD3.onPrimary
         case .tonal:
-            bg = MD3.primaryContainer
-            textCol = MD3.onPrimaryContainer
+            bg = MD3.secondaryContainer
+            textCol = MD3.onSecondaryContainer
         case .outlined:
             bg = NSColor.clear
             textCol = MD3.primary
@@ -246,17 +436,13 @@ final class MD3Button: NSButton, MD3Themeable {
             bg = NSColor.clear
             textCol = MD3.primary
         case .destructive:
-            bg = isDark ? NSColor(srgbRed: 0.35, green: 0.05, blue: 0.05, alpha: 1) : NSColor(srgbRed: 0.95, green: 0.85, blue: 0.85, alpha: 1)
-            textCol = isDark ? NSColor(srgbRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(srgbRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
-            if !isDark {
-                borderCol = textCol
-                borderWidth = 1.0
-            }
+            bg = MD3.errorContainer
+            textCol = MD3.onErrorContainer
         case .nav:
             let isSelected = self.state == .on
             if isSelected {
-                bg = MD3.primaryContainer
-                textCol = MD3.onPrimaryContainer
+                bg = MD3.secondaryContainer
+                textCol = MD3.onSecondaryContainer
             } else {
                 bg = NSColor.clear
                 textCol = MD3.onSurfaceVariant
@@ -264,13 +450,36 @@ final class MD3Button: NSButton, MD3Themeable {
         case .segment:
             let isSelected = (self.state == .on)
             bg = NSColor.clear
-            textCol = isSelected ? MD3.onPrimary : (MD3.isDark ? MD3.onSurfaceVariant : MD3.onSurface)
+            textCol = isSelected ? MD3.onPrimary : MD3.onSurfaceVariant
+        case .icon:
+            bg = MD3.isDark ? MD3.surfaceContainerHigh : MD3.surface
+            textCol = MD3.onSurface
+            if MD3.isDark {
+                borderCol = MD3.outlineVariant.withAlphaComponent(0.35)
+                borderWidth = 0.8
+            }
+        case .iconPrimary:
+            bg = MD3.primary
+            textCol = MD3.onPrimary
+        case .iconDestructive:
+            bg = MD3.errorContainer
+            textCol = MD3.onErrorContainer
         }
 
+        let stateTint: NSColor = {
+            switch style {
+            case .filled, .iconPrimary: return MD3.onPrimary
+            case .outlined, .text: return MD3.primary
+            case .segment: return self.state == .on ? MD3.onPrimary : MD3.onSurface
+            case .icon: return MD3.onSurface
+            default: return textCol
+            }
+        }()
+
         if isPressed {
-            bg = bg.mixed(with: textCol, ratio: 0.16)
+            bg = bg.applyingMD3StateLayer(tint: stateTint, opacity: 0.12)
         } else if isHovered {
-            bg = bg.mixed(with: textCol, ratio: 0.08)
+            bg = bg.applyingMD3StateLayer(tint: stateTint, opacity: 0.08)
         }
 
         return (bg, textCol, borderCol, borderWidth)
@@ -284,11 +493,11 @@ final class MD3Button: NSButton, MD3Themeable {
         if let custom = customFontSize {
             font = NSFont.systemFont(ofSize: custom, weight: self.state == .on ? .semibold : .medium)
         } else if style == .nav {
-            font = NSFont.systemFont(ofSize: 14, weight: self.state == .on ? .bold : .medium)
+            font = NSFont.systemFont(ofSize: 14, weight: self.state == .on ? .semibold : .medium)
         } else if style == .segment {
-            font = NSFont.systemFont(ofSize: 10.0, weight: .medium)
+            font = NSFont.systemFont(ofSize: 10.0, weight: self.state == .on ? .semibold : .medium)
         } else {
-            font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+            font = NSFont.systemFont(ofSize: 13, weight: .medium)
         }
         labelField.font = font
 
@@ -307,15 +516,33 @@ final class MD3Button: NSButton, MD3Themeable {
         guard let layer = self.layer else { return }
 
         let colors = getColors()
-        layer.backgroundColor = colors.bg.cgColor
-        layer.cornerRadius = style == .nav ? 12 : bounds.height / 2
+        MD3Motion.animateBackgroundColor(layer, to: colors.bg.cgColor, duration: 0.14)
+        layer.cornerRadius = bounds.height / 2
         layer.borderColor = colors.borderCol.cgColor
         layer.borderWidth = colors.borderWidth
+
+        if (style == .filled || style == .iconPrimary) && isEnabled && !isPressed {
+            layer.shadowColor = MD3.primary.cgColor
+            layer.shadowOpacity = isHovered ? (MD3.isDark ? 0.34 : 0.28) : (style == .iconPrimary ? 0.22 : 0)
+            layer.shadowRadius = isHovered ? 8 : 6
+            layer.shadowOffset = CGSize(width: 0, height: -2)
+        } else if (style == .icon || style == .iconDestructive) && isEnabled {
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = MD3.isDark ? 0.26 : (isHovered ? 0.12 : 0.08)
+            layer.shadowRadius = isHovered ? 10 : 8
+            layer.shadowOffset = CGSize(width: 0, height: -2)
+        } else {
+            layer.shadowOpacity = 0
+        }
     }
 
     override var intrinsicContentSize: NSSize {
+        if style == .icon || style == .iconPrimary || style == .iconDestructive {
+            let h = ConsoleControlLayout.actionHeight
+            return NSSize(width: h, height: h)
+        }
         if title.isEmpty && !iconView.isHidden {
-            let h: CGFloat = 32
+            let h = ConsoleControlLayout.actionHeight
             return NSSize(width: h, height: h)
         }
         let labelSize = labelField.intrinsicContentSize

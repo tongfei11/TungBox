@@ -188,12 +188,12 @@ extension MainWindowController {
         noteLabel.alignment = .left
 
         customRuleTypePopup.translatesAutoresizingMaskIntoConstraints = false
-        customRuleTypePopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        customRuleTypePopup.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
         customRuleStrategyPopup.translatesAutoresizingMaskIntoConstraints = false
-        customRuleStrategyPopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        customRuleStrategyPopup.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
         customRuleValueField.placeholderString = "example.com"
         customRuleValueField.translatesAutoresizingMaskIntoConstraints = false
-        customRuleValueField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        customRuleValueField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         // 仅 PROCESS-NAME 类型显示：从运行中的应用选择进程名
         let appPickerButton = MD3Button()
@@ -220,7 +220,7 @@ extension MainWindowController {
 
         customRuleNoteField.placeholderString = "可选"
         customRuleNoteField.translatesAutoresizingMaskIntoConstraints = false
-        customRuleNoteField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        customRuleNoteField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let sectionHeadingLabel = { (title: String) -> NSTextField in
             let label = NSTextField(labelWithString: title)

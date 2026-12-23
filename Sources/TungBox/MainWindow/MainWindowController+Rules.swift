@@ -49,45 +49,37 @@ extension MainWindowController {
             object: ruleSearchField
         )
 
-        let addRuleSetButton = MD3Button()
-        addRuleSetButton.title = "添加规则集"
-        addRuleSetButton.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: nil)
-        addRuleSetButton.style = .outlined
-        addRuleSetButton.target = self
-        addRuleSetButton.action = #selector(showAddRuleSetDialog)
-        addRuleSetButton.translatesAutoresizingMaskIntoConstraints = false
-        addRuleSetButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let addRuleSetButton = MD3Button.makeIconButton(
+            symbol: "square.stack.3d.up",
+            tooltip: "添加规则集",
+            style: .icon,
+            target: self,
+            action: #selector(showAddRuleSetDialog)
+        )
 
-        let addRuleButton = MD3Button()
-        addRuleButton.title = "添加规则"
-        addRuleButton.image = NSImage(systemSymbolName: "plus.circle.fill", accessibilityDescription: nil)
-        addRuleButton.style = .filled
-        addRuleButton.target = self
-        addRuleButton.action = #selector(showAddCustomRuleDialog)
-        addRuleButton.translatesAutoresizingMaskIntoConstraints = false
-        addRuleButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let deleteRuleButton = MD3Button.makeIconButton(
+            symbol: "trash",
+            tooltip: "删除选中规则",
+            style: .iconDestructive,
+            target: self,
+            action: #selector(deleteSelectedRuleClicked)
+        )
 
-        let deleteRuleButton = MD3Button()
-        deleteRuleButton.title = "删除选中"
-        deleteRuleButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
-        deleteRuleButton.style = .destructive
-        deleteRuleButton.target = self
-        deleteRuleButton.action = #selector(deleteSelectedRuleClicked)
-        deleteRuleButton.translatesAutoresizingMaskIntoConstraints = false
-        deleteRuleButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let addRuleButton = MD3Button.makeIconButton(
+            symbol: "plus",
+            tooltip: "添加规则",
+            style: .iconPrimary,
+            target: self,
+            action: #selector(showAddCustomRuleDialog)
+        )
 
-        let ruleToolbar = NSStackView(views: [ruleSearchField, addRuleSetButton, addRuleButton, deleteRuleButton])
-        ConsoleControlLayout.equalizeActionWidths([addRuleSetButton, addRuleButton, deleteRuleButton])
+        let ruleToolbar = NSStackView(views: [ruleSearchField, addRuleSetButton, deleteRuleButton, addRuleButton])
         ruleToolbar.orientation = .horizontal
         ruleToolbar.spacing = 10
         ruleToolbar.alignment = .centerY
         ruleToolbar.translatesAutoresizingMaskIntoConstraints = false
         ruleSearchField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
         ruleSearchField.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for button in [addRuleSetButton, addRuleButton, deleteRuleButton] {
-            button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
-            button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        }
 
         let scroll = RuleTableScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false

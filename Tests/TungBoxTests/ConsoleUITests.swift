@@ -219,9 +219,10 @@ final class ConsoleUITests: XCTestCase {
                         root.layoutSubtreeIfNeeded()
                         XCTAssertEqual(tile.subviews.count, 3, "无选择圆点，仅保留名称、说明、延迟")
                         XCTAssertEqual(tile.nameLabel.alignmentRect(forFrame: tile.nameLabel.frame).minX, 10, accuracy: 0.5)
-                        XCTAssertEqual(tile.actionButton.frame.midY, tile.nameLabel.frame.midY, accuracy: 0.5)
+                        XCTAssertEqual(tile.actionButton.frame.midY, tile.bounds.midY, accuracy: 0.5)
+                        XCTAssertFalse(tile.actionButton.frame.intersects(tile.nameLabel.frame))
                         XCTAssertFalse(tile.actionButton.frame.intersects(tile.subLabel.frame))
-                        XCTAssertEqual(tile.subLabel.alignmentRect(forFrame: tile.subLabel.frame).maxX, tile.bounds.maxX - 10, accuracy: 0.5)
+                        XCTAssertLessThanOrEqual(tile.subLabel.frame.maxX, tile.actionButton.frame.minX)
                         XCTAssertEqual(tile.layer?.backgroundColor,
                                        interactive ? MD3.primaryContainer.cgColor : (dark ? MD3.primary.withAlphaComponent(0.12).cgColor : MD3.primaryContainer.withAlphaComponent(0.4).cgColor))
                     }

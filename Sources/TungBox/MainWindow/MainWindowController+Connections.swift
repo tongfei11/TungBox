@@ -49,26 +49,23 @@ extension MainWindowController {
             object: filterField
         )
 
-        let refreshButton = MD3Button()
-        refreshButton.title = "刷新"
-        refreshButton.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
-        refreshButton.style = .filled
-        refreshButton.target = self
-        refreshButton.action = #selector(refreshConnectionsClicked)
-        refreshButton.translatesAutoresizingMaskIntoConstraints = false
-        refreshButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let refreshButton = MD3Button.makeIconButton(
+            symbol: "arrow.clockwise",
+            tooltip: "刷新连接",
+            style: .iconPrimary,
+            target: self,
+            action: #selector(refreshConnectionsClicked)
+        )
 
-        let closeButton = MD3Button()
-        closeButton.title = "关闭全部"
-        closeButton.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: nil)
-        closeButton.style = .destructive
-        closeButton.target = self
-        closeButton.action = #selector(closeAllConnectionsClicked)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let closeButton = MD3Button.makeIconButton(
+            symbol: "xmark",
+            tooltip: "关闭全部连接",
+            style: .iconDestructive,
+            target: self,
+            action: #selector(closeAllConnectionsClicked)
+        )
 
         let buttons = NSStackView(views: [refreshButton, closeButton])
-        ConsoleControlLayout.equalizeActionWidths([refreshButton, closeButton])
         buttons.orientation = .horizontal
         buttons.spacing = 10
         buttons.translatesAutoresizingMaskIntoConstraints = false
@@ -78,7 +75,7 @@ extension MainWindowController {
         toolbar.spacing = 12
         toolbar.alignment = .centerY
         toolbar.translatesAutoresizingMaskIntoConstraints = false
-        filterField.widthAnchor.constraint(equalTo: toolbar.widthAnchor, multiplier: 0.58).isActive = true
+        filterField.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let panel = MD3Panel()
         panel.type = .filled

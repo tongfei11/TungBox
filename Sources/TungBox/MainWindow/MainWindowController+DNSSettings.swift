@@ -4,12 +4,14 @@ import Foundation
 extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
 
     func makeSettingsDNSPage() -> NSView {
+        let controlWidth: CGFloat = 340
+
         // -------- 上游 --------
         dnsLocalServerField.stringValue = DNSConfig.localServer
         dnsLocalServerField.placeholderString = DNSConfig.defaultLocalServer
         dnsLocalServerField.translatesAutoresizingMaskIntoConstraints = false
-        dnsLocalServerField.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        dnsLocalServerField.widthAnchor.constraint(greaterThanOrEqualToConstant: 360).isActive = true
+        dnsLocalServerField.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        dnsLocalServerField.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
         dnsLocalServerField.target = self
         dnsLocalServerField.action = #selector(dnsLocalServerCommitted(_:))
         dnsLocalServerField.delegate = self
@@ -17,8 +19,8 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         dnsProxyServerField.stringValue = DNSConfig.proxyServer
         dnsProxyServerField.placeholderString = DNSConfig.defaultProxyServer
         dnsProxyServerField.translatesAutoresizingMaskIntoConstraints = false
-        dnsProxyServerField.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        dnsProxyServerField.widthAnchor.constraint(greaterThanOrEqualToConstant: 360).isActive = true
+        dnsProxyServerField.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        dnsProxyServerField.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
         dnsProxyServerField.target = self
         dnsProxyServerField.action = #selector(dnsProxyServerCommitted(_:))
         dnsProxyServerField.delegate = self
@@ -33,80 +35,94 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         dnsStrategyPopup.target = self
         dnsStrategyPopup.action = #selector(dnsStrategyChanged(_:))
         dnsStrategyPopup.translatesAutoresizingMaskIntoConstraints = false
-        dnsStrategyPopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        dnsStrategyPopup.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        dnsStrategyPopup.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        dnsStrategyPopup.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
 
-        let upstreamForm = NSGridView(views: [
-            [settingsLabel("国内 DNS"), dnsLocalServerField],
-            [settingsLabel("国外 DNS"), dnsProxyServerField],
-            [settingsLabel("DNS 策略"), dnsStrategyPopup]
-        ])
-        upstreamForm.translatesAutoresizingMaskIntoConstraints = false
-        upstreamForm.column(at: 0).xPlacement = .trailing
-        upstreamForm.column(at: 1).width = 560
-        upstreamForm.rowSpacing = 10
-        upstreamForm.columnSpacing = 10
-
-        let upstreamHint = dnsHintLabel("支持裸 IP（默认 UDP/53）、tls://(DoT)、https://(DoH)、quic://(DoQ)、h3://(DoH3)。国外 DNS 默认走当前节点出去，防污染。")
+        let localDNSRow = settingsRow(
+            icon: "house",
+            title: "国内 DNS",
+            subtitle: "直连域名使用的上游解析器",
+            trailing: dnsLocalServerField
+        )
+        let proxyDNSRow = settingsRow(
+            icon: "globe",
+            title: "国外 DNS",
+            subtitle: "默认经当前代理节点发出，防污染",
+            trailing: dnsProxyServerField
+        )
+        let strategyRow = settingsRow(
+            icon: "arrow.left.arrow.right",
+            title: "DNS 策略",
+            subtitle: "IPv4 / IPv6 解析优先级",
+            trailing: dnsStrategyPopup
+        )
 
         // -------- Fake-IP --------
+        dnsFakeIPCheckbox.title = ""
         dnsFakeIPCheckbox.target = self
         dnsFakeIPCheckbox.action = #selector(dnsFakeIPToggled(_:))
         dnsFakeIPCheckbox.state = DNSConfig.fakeIPEnabled ? .on : .off
-        let fakeIPRow = settingsToggleRow(
+        let fakeIPRow = settingsRow(
+            icon: "bolt.shield",
             title: "启用 Fake-IP",
-            hint: "防 DNS 污染 + 省一次解析往返。",
-            checkbox: dnsFakeIPCheckbox
+            subtitle: "防 DNS 污染并省去一次解析往返",
+            trailing: dnsFakeIPCheckbox
         )
 
         dnsFakeIPRangeField.stringValue = DNSConfig.fakeIPRange
         dnsFakeIPRangeField.placeholderString = DNSConfig.defaultFakeIPRange
         dnsFakeIPRangeField.translatesAutoresizingMaskIntoConstraints = false
-        dnsFakeIPRangeField.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        dnsFakeIPRangeField.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        dnsFakeIPRangeField.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        dnsFakeIPRangeField.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
         dnsFakeIPRangeField.target = self
         dnsFakeIPRangeField.action = #selector(dnsFakeIPRangeCommitted(_:))
         dnsFakeIPRangeField.delegate = self
 
-        let rangeRow = NSStackView(views: [settingsLabel("Fake-IP 网段"), dnsFakeIPRangeField])
-        rangeRow.orientation = .horizontal
-        rangeRow.spacing = 12
-        rangeRow.alignment = .centerY
-        rangeRow.translatesAutoresizingMaskIntoConstraints = false
+        let rangeRow = settingsRow(
+            icon: "network",
+            title: "Fake-IP 网段",
+            subtitle: "虚拟地址池 IPv4 CIDR 范围",
+            trailing: dnsFakeIPRangeField
+        )
 
-        let excludesLabel = settingsLabel("跳过 Fake-IP 的域名（每行一个，使用域名后缀匹配）")
         let excludesTextView = NSTextView()
         dnsFakeIPExcludesTextView = excludesTextView
         let excludesScroll = makeMultilineTextHost(textView: excludesTextView,
                                                    initial: DNSConfig.fakeIPExcludes.joined(separator: "\n"),
-                                                   height: 120)
-
-        let fakeipFooter = dnsHintLabel("国内域名、私有网段、跳过列表会走真实 DNS；国外域名走 Fake-IP。")
+                                                   height: 116,
+                                                   width: controlWidth)
+        let excludesRow = settingsRow(
+            icon: "line.3.horizontal.decrease.circle",
+            title: "跳过 Fake-IP 的域名",
+            subtitle: "每行一个，使用域名后缀匹配",
+            trailing: excludesScroll,
+            alignTop: true
+        )
 
         // -------- Hosts（两个子区独立，互不依赖）--------
-        let hostsCustomTitle = settingsLabel("自定义 hosts")
-        hostsCustomTitle.font = .systemFont(ofSize: 13, weight: .semibold)
-        let customHostsLabel = dnsHintLabel("每行一条，格式 `域名=IP`；多 IP 用 ; 分隔。例：`api.local=10.0.0.5`、`dev.example.com=192.168.1.20;192.168.1.21`")
         let customHostsTextView = NSTextView()
         dnsCustomHostsTextView = customHostsTextView
         let customHostsScroll = makeMultilineTextHost(textView: customHostsTextView,
                                                       initial: DNSConfig.customHosts,
-                                                      height: 110)
+                                                      height: 108,
+                                                      width: controlWidth)
+        let customHostsRow = settingsRow(
+            icon: "list.bullet.rectangle",
+            title: "自定义 hosts",
+            subtitle: "每行一条，格式 域名=IP；多 IP 用 ; 分隔，例：api.local=10.0.0.5",
+            trailing: customHostsScroll,
+            alignTop: true
+        )
 
-        let divider = NSBox()
-        divider.boxType = .separator
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        divider.widthAnchor.constraint(equalToConstant: 560).isActive = true
-
-        let hostsSystemTitle = settingsLabel("系统 hosts")
-        hostsSystemTitle.font = .systemFont(ofSize: 13, weight: .semibold)
+        dnsReadSystemHostsCheckbox.title = ""
         dnsReadSystemHostsCheckbox.target = self
         dnsReadSystemHostsCheckbox.action = #selector(dnsReadSystemHostsToggled(_:))
         dnsReadSystemHostsCheckbox.state = DNSConfig.readSystemHosts ? .on : .off
-        let systemHostsRow = settingsToggleRow(
+        let systemHostsRow = settingsRow(
+            icon: "doc.plaintext",
             title: "读取系统 /etc/hosts",
-            hint: "启用后读取系统 /etc/hosts；命中后直连映射 IP，不受域名代理规则影响。与上方「自定义 hosts」可单独使用；同名域名以自定义为准。",
-            checkbox: dnsReadSystemHostsCheckbox
+            subtitle: "命中后直连映射 IP，同名域名以自定义 hosts 为准",
+            trailing: dnsReadSystemHostsCheckbox
         )
 
         // -------- 重置（独立放底部，不进 panel）--------
@@ -118,45 +134,77 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         resetRow.translatesAutoresizingMaskIntoConstraints = false
 
         return settingsPageStack([
-            settingsPanel(title: "DNS 上游", views: [upstreamForm, upstreamHint]),
-            settingsPanel(title: "Fake-IP", views: [fakeIPRow, settingsDivider(), rangeRow, excludesLabel, excludesScroll, fakeipFooter]),
-            settingsPanel(title: "Hosts", views: [
-                hostsCustomTitle, customHostsLabel, customHostsScroll,
-                divider,
-                hostsSystemTitle, systemHostsRow
-            ]),
+            settingsGroupedCard(
+                title: "DNS 上游",
+                rows: [localDNSRow, proxyDNSRow, strategyRow],
+                footer: "支持裸 IP（默认 UDP/53）、tls://(DoT)、https://(DoH)、quic://(DoQ)、h3://(DoH3)。"
+            ),
+            settingsGroupedCard(
+                title: "Fake-IP",
+                rows: [fakeIPRow, rangeRow, excludesRow],
+                footer: "国内域名、私有网段、跳过列表会走真实 DNS；国外域名走 Fake-IP。"
+            ),
+            settingsGroupedCard(
+                title: "Hosts",
+                rows: [customHostsRow, systemHostsRow]
+            ),
             resetRow
         ])
     }
 
     // MARK: - 多行文本编辑器宿主
 
-    private func makeMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat, placeholder: String? = nil) -> NSScrollView {
-        let scroll = NSScrollView()
+    private func makeMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat, width: CGFloat, placeholder: String? = nil) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 10
+        container.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+        container.layer?.borderWidth = 1
+        container.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.35).cgColor
+        container.layer?.masksToBounds = true
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.heightAnchor.constraint(equalToConstant: height).isActive = true
+        container.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        let scroll = MD3ScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
-        scroll.borderType = .lineBorder
-        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
-        scroll.widthAnchor.constraint(equalToConstant: 560).isActive = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        container.addSubview(scroll)
+
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: container.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
 
         textView.isRichText = false
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.isEditable = true
         textView.isSelectable = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
-        textView.textContainerInset = NSSize(width: 6, height: 6)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainerInset = NSSize(width: 9, height: 8)
         textView.textColor = MD3.onSurface
-        textView.backgroundColor = MD3.surface
+        textView.insertionPointColor = MD3.primary
+        textView.backgroundColor = .clear
+        textView.drawsBackground = false
         textView.string = initial
         textView.delegate = self
-        registerThemeObserver { [weak textView] in
+        registerThemeObserver { [weak container, weak textView] in
+            container?.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+            container?.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.4).cgColor
             textView?.textColor = MD3.onSurface
-            textView?.backgroundColor = MD3.surface
+            textView?.insertionPointColor = MD3.primary
         }
         scroll.documentView = textView
-        // NSTextView 不支持原生 placeholder；占位提示由外面的 hint label 承担。
         _ = placeholder
-        return scroll
+        return container
     }
 
     // MARK: - 控件事件（即时保存 + 触发应用）

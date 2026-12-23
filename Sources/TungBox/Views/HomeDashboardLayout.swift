@@ -28,10 +28,10 @@ enum HomeDashboardLayout {
         ]
         allCards.forEach { container.addSubview($0) }
 
-        let spacing: CGFloat = 12
+        let spacing: CGFloat = 16
 
         NSLayoutConstraint.activate([
-            // --- Row 1 (4 Cards: 182 : 172 : 208 : 190, Height: 82) ---
+            // --- Row 1 (4 Cards: 182 : 172 : 208 : 190, Height: 96) ---
             systemProxyCard.topAnchor.constraint(equalTo: container.topAnchor),
             systemProxyCard.leadingAnchor.constraint(equalTo: container.leadingAnchor),
 
@@ -48,12 +48,12 @@ enum HomeDashboardLayout {
             currentNodeCard.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             currentNodeCard.widthAnchor.constraint(equalTo: systemProxyCard.widthAnchor, multiplier: 190.0 / 182.0),
 
-            systemProxyCard.heightAnchor.constraint(equalToConstant: 82),
+            systemProxyCard.heightAnchor.constraint(equalToConstant: 96),
             tunCard.heightAnchor.constraint(equalTo: systemProxyCard.heightAnchor),
             outboundCard.heightAnchor.constraint(equalTo: systemProxyCard.heightAnchor),
             currentNodeCard.heightAnchor.constraint(equalTo: systemProxyCard.heightAnchor),
 
-            // --- Row 2 (Traffic Trend 505 : Realtime Speed 277, Height: 194) ---
+            // --- Row 2 (Traffic Trend 505 : Realtime Speed 277, Height: 232) ---
             trafficTrendCard.topAnchor.constraint(equalTo: systemProxyCard.bottomAnchor, constant: spacing),
             trafficTrendCard.leadingAnchor.constraint(equalTo: container.leadingAnchor),
 
@@ -62,10 +62,10 @@ enum HomeDashboardLayout {
             realtimeSpeedCard.trailingAnchor.constraint(equalTo: container.trailingAnchor),
 
             trafficTrendCard.widthAnchor.constraint(equalTo: container.widthAnchor, multiplier: 505.0 / 792.0, constant: -spacing * 0.5),
-            trafficTrendCard.heightAnchor.constraint(equalToConstant: 194),
+            trafficTrendCard.heightAnchor.constraint(equalToConstant: 232),
             realtimeSpeedCard.heightAnchor.constraint(equalTo: trafficTrendCard.heightAnchor),
 
-            // --- Row 3 (Connections 249 : Destinations 278 : Recent Status 242, Height: 182) ---
+            // --- Row 3 (Connections 249 : Destinations 278 : Recent Status 242, Height: 214) ---
             activeConnectionsCard.topAnchor.constraint(equalTo: trafficTrendCard.bottomAnchor, constant: spacing),
             activeConnectionsCard.leadingAnchor.constraint(equalTo: container.leadingAnchor),
 
@@ -78,7 +78,7 @@ enum HomeDashboardLayout {
             recentStatusCard.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             recentStatusCard.widthAnchor.constraint(equalTo: activeConnectionsCard.widthAnchor, multiplier: 242.0 / 249.0),
 
-            activeConnectionsCard.heightAnchor.constraint(equalToConstant: 182),
+            activeConnectionsCard.heightAnchor.constraint(equalToConstant: 214),
             trafficDestinationCard.heightAnchor.constraint(equalTo: activeConnectionsCard.heightAnchor),
             recentStatusCard.heightAnchor.constraint(equalTo: activeConnectionsCard.heightAnchor),
 
@@ -251,15 +251,15 @@ enum HomeDashboardLayout {
         panel.addSubview(contentContainer)
 
         NSLayoutConstraint.activate([
-            titleStack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
-            titleStack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 11),
-            titleStack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
+            titleStack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 18),
+            titleStack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 14),
+            titleStack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -18),
             titleStack.heightAnchor.constraint(equalToConstant: 24),
 
-            contentContainer.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 14),
-            contentContainer.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -14),
-            contentContainer.topAnchor.constraint(equalTo: titleStack.bottomAnchor, constant: 6),
-            contentContainer.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -10)
+            contentContainer.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 18),
+            contentContainer.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -18),
+            contentContainer.topAnchor.constraint(equalTo: titleStack.bottomAnchor, constant: 8),
+            contentContainer.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -14)
         ])
 
         return (panel, titleLabel, iconImageView, subLabelField)

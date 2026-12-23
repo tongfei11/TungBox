@@ -173,7 +173,6 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
     let trafficBar = NSView()
     let trafficFill = NSView()
     private var trafficFillWidth: NSLayoutConstraint!
-    private let edgeGlowBands = (0..<4).map { _ in CAGradientLayer() }
 
     let expireRow = NSStackView()
     let expireIconCircle = NSView()
@@ -214,16 +213,22 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         isHovered = true
     }
     override func mouseExited(with event: NSEvent) { isHovered = false }
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func mouseDown(with event: NSEvent) {
+        MD3Motion.animatePress(card, pressed: true, scale: 0.985)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+            guard let self else { return }
+            MD3Motion.animatePress(self.card, pressed: false)
+        }
+        onClick?()
+    }
 
     private func setup() {
         wantsLayer = true
 
         card.wantsLayer = true
-        card.layer?.cornerRadius = 14
+        card.layer?.cornerRadius = 20
         card.layer?.borderWidth = 1
         card.layer?.masksToBounds = true
-        edgeGlowBands.forEach { card.layer?.insertSublayer($0, at: 0) }
         card.translatesAutoresizingMaskIntoConstraints = false
         addSubview(card)
 
@@ -287,11 +292,11 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         trafficPercentLabel.translatesAutoresizingMaskIntoConstraints = false
 
         trafficBar.wantsLayer = true
-        trafficBar.layer?.cornerRadius = 3
+        trafficBar.layer?.cornerRadius = 4
         trafficBar.translatesAutoresizingMaskIntoConstraints = false
 
         trafficFill.wantsLayer = true
-        trafficFill.layer?.cornerRadius = 3
+        trafficFill.layer?.cornerRadius = 4
         trafficFill.translatesAutoresizingMaskIntoConstraints = false
         trafficBar.addSubview(trafficFill)
 
@@ -562,19 +567,26 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         layer?.backgroundColor = NSColor.clear.cgColor
         let isDark = MD3.isDark
         if isSelected {
-            card.layer?.backgroundColor = MD3.surfaceContainer.mixed(with: MD3.primary, ratio: isDark ? 0.08 : 0.06).cgColor
+            let selectedBg = isDark
+                ? MD3.surfaceContainerHigh.mixed(with: MD3.primary, ratio: 0.10)
+                : MD3.primaryContainer.mixed(with: MD3.surface, ratio: 0.55)
+            card.layer?.backgroundColor = selectedBg.cgColor
             card.layer?.borderColor = MD3.primary.cgColor
-            card.layer?.borderWidth = 1.8
+            card.layer?.borderWidth = 1.5
             card.layer?.shadowOpacity = 0
         } else {
-            let bg = isHovered ? MD3.surfaceContainerHigh : MD3.surfaceContainer
+            let baseBg = isDark ? MD3.surfaceContainerLow : MD3.surface
+            let bg = isHovered ? baseBg.applyingMD3StateLayer(tint: MD3.primary, opacity: 0.04) : baseBg
             card.layer?.backgroundColor = bg.cgColor
-            card.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.35).cgColor
-            card.layer?.borderWidth = 1
-            card.layer?.shadowOpacity = 0
+            card.layer?.borderColor = (isDark
+                ? MD3.outlineVariant.withAlphaComponent(isHovered ? 0.55 : 0.30)
+                : (isHovered ? MD3.primary.withAlphaComponent(0.28) : NSColor.clear)).cgColor
+            card.layer?.borderWidth = (isDark || isHovered) ? 1 : 0
+            card.layer?.shadowColor = NSColor.black.cgColor
+            card.layer?.shadowOpacity = isDark ? 0 : 0.07
+            card.layer?.shadowRadius = 14
+            card.layer?.shadowOffset = CGSize(width: 0, height: -3)
         }
-
-        updateEdgeGlowBands()
 
         activeStatusLabel.textColor = MD3.success
         activeStatusLabel.layer?.backgroundColor = MD3.successContainer.cgColor
@@ -582,27 +594,27 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         domainLabel.textColor = MD3.onSurfaceVariant
         linkIconView.contentTintColor = MD3.onSurfaceVariant
 
-        updatedAtPill.layer?.backgroundColor = MD3.surfaceContainerHighest.withAlphaComponent(0.6).cgColor
+        updatedAtPill.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
         updatedAtLabel.textColor = MD3.onSurfaceVariant
 
-        refreshButton.layer?.backgroundColor = MD3.surfaceContainerHighest.cgColor
-        refreshButton.contentTintColor = MD3.primary
+        refreshButton.layer?.backgroundColor = MD3.secondaryContainer.cgColor
+        refreshButton.contentTintColor = MD3.onSecondaryContainer
 
         trafficBox.layer?.backgroundColor = isDark
-            ? MD3.surfaceContainerLow.cgColor
-            : MD3.surface.cgColor
-        trafficBox.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.2).cgColor
-        trafficBox.layer?.borderWidth = 1
+            ? MD3.surfaceContainer.cgColor
+            : MD3.surfaceContainerLow.cgColor
+        trafficBox.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.25).cgColor
+        trafficBox.layer?.borderWidth = 0.5
         trafficBox.layer?.shadowOpacity = 0
 
         trafficHeaderLabel.textColor = MD3.onSurfaceVariant
         trafficLabel.textColor = MD3.primary
         trafficPercentLabel.textColor = MD3.onSurfaceVariant
-        trafficBar.layer?.backgroundColor = MD3.surfaceContainerHighest.cgColor
+        trafficBar.layer?.backgroundColor = MD3.secondaryContainer.withAlphaComponent(0.7).cgColor
         trafficFill.layer?.backgroundColor = MD3.primary.cgColor
 
-        expireIconCircle.layer?.backgroundColor = MD3.surfaceContainerHighest.cgColor
-        expireIconView.contentTintColor = MD3.primary
+        expireIconCircle.layer?.backgroundColor = MD3.secondaryContainer.cgColor
+        expireIconView.contentTintColor = MD3.onSecondaryContainer
         expireTitleLabel.textColor = MD3.onSurfaceVariant
         expiresLabel.textColor = MD3.onSurface
         errorLabel.textColor = MD3.error
@@ -610,33 +622,6 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
 
     override func layout() {
         super.layout()
-        updateEdgeGlowBands()
-    }
-
-    private func updateEdgeGlowBands() {
-        guard let layer = card.layer else { return }
-        let bounds = layer.bounds
-        let band: CGFloat = 12
-        let colors = [MD3.primary.withAlphaComponent(isSelected ? 0.22 : 0).cgColor,
-                      MD3.primary.withAlphaComponent(0).cgColor]
-        for (index, glow) in edgeGlowBands.enumerated() {
-            glow.isHidden = !isSelected
-            glow.colors = colors
-            switch index {
-            case 0: // top
-                glow.frame = CGRect(x: 0, y: 0, width: bounds.width, height: band)
-                glow.startPoint = CGPoint(x: 0.5, y: 0); glow.endPoint = CGPoint(x: 0.5, y: 1)
-            case 1: // bottom
-                glow.frame = CGRect(x: 0, y: bounds.height - band, width: bounds.width, height: band)
-                glow.startPoint = CGPoint(x: 0.5, y: 1); glow.endPoint = CGPoint(x: 0.5, y: 0)
-            case 2: // left
-                glow.frame = CGRect(x: 0, y: 0, width: band, height: bounds.height)
-                glow.startPoint = CGPoint(x: 0, y: 0.5); glow.endPoint = CGPoint(x: 1, y: 0.5)
-            default: // right
-                glow.frame = CGRect(x: bounds.width - band, y: 0, width: band, height: bounds.height)
-                glow.startPoint = CGPoint(x: 1, y: 0.5); glow.endPoint = CGPoint(x: 0, y: 0.5)
-            }
-        }
     }
 
     func themeChanged() { updateColors() }
@@ -823,15 +808,11 @@ final class MD3TableRowView: NSTableRowView {
             }
 
             if shouldDraw {
-                let selectionRect = bounds.insetBy(dx: 6, dy: 3)
+                let selectionRect = bounds.insetBy(dx: 6, dy: 2)
                 let path = NSBezierPath(roundedRect: selectionRect, xRadius: 10, yRadius: 10)
 
-                MD3.primary.withAlphaComponent(0.08).setFill()
+                MD3.secondaryContainer.withAlphaComponent(MD3.isDark ? 0.65 : 0.75).setFill()
                 path.fill()
-
-                MD3.primary.withAlphaComponent(0.4).setStroke()
-                path.lineWidth = 1.0
-                path.stroke()
             }
         }
 

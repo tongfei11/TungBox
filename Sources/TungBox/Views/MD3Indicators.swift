@@ -38,7 +38,7 @@ final class MD3StatusChip: NSView, MD3Themeable {
 
     private func setup() {
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 10
 
         icon.wantsLayer = true
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -92,14 +92,14 @@ final class MD3StatusChip: NSView, MD3Themeable {
             label.textColor = MD3.onSuccessContainer
             dotLayer.backgroundColor = MD3.success.cgColor
         case .transitioning:
-            layer?.backgroundColor = MD3.primaryContainer.cgColor
+            layer?.backgroundColor = MD3.secondaryContainer.cgColor
             layer?.borderWidth = 0
-            label.textColor = MD3.onPrimaryContainer
-            spinnerLayer.strokeColor = MD3.onPrimaryContainer.cgColor
+            label.textColor = MD3.onSecondaryContainer
+            spinnerLayer.strokeColor = MD3.onSecondaryContainer.cgColor
         case .inactive:
-            layer?.backgroundColor = MD3.surfaceContainer.cgColor
+            layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
             layer?.borderWidth = 1
-            layer?.borderColor = MD3.outlineVariant.cgColor
+            layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.75).cgColor
             label.textColor = MD3.onSurfaceVariant
             dotLayer.backgroundColor = MD3.onSurfaceVariant.cgColor
         }
@@ -236,17 +236,17 @@ final class MD3LatencyChip: NSView, MD3Themeable {
 
     private func setup() {
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = 8
 
-        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .bold)
+        label.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         label.alignment = .center
         label.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(label)
 
         NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             label.topAnchor.constraint(equalTo: topAnchor, constant: 3),
             label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3)
         ])
@@ -260,19 +260,18 @@ final class MD3LatencyChip: NSView, MD3Themeable {
 
         let val = value.trimmingCharacters(in: .whitespacesAndNewlines)
         if val == "未测试" {
-            layer?.backgroundColor = MD3.surfaceContainer.cgColor
+            layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
             layer?.borderWidth = 1
-            layer?.borderColor = MD3.outlineVariant.cgColor
+            layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.7).cgColor
             label.textColor = MD3.onSurfaceVariant
         } else if val == "测试中" {
-            layer?.backgroundColor = MD3.primaryContainer.cgColor
+            layer?.backgroundColor = MD3.secondaryContainer.cgColor
             layer?.borderWidth = 0
-            label.textColor = MD3.onPrimaryContainer
+            label.textColor = MD3.onSecondaryContainer
         } else if val == "失败" {
-            let dark = MD3.isDark
-            layer?.backgroundColor = dark ? NSColor(srgbRed: 0.35, green: 0.05, blue: 0.05, alpha: 1).cgColor : NSColor(srgbRed: 0.95, green: 0.85, blue: 0.85, alpha: 1).cgColor
+            layer?.backgroundColor = MD3.errorContainer.cgColor
             layer?.borderWidth = 0
-            label.textColor = dark ? NSColor(srgbRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(srgbRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
+            label.textColor = MD3.onErrorContainer
         } else {
             let cleanVal = val.replacingOccurrences(of: " ms", with: "")
             if let ms = Int(cleanVal) {
@@ -281,20 +280,18 @@ final class MD3LatencyChip: NSView, MD3Themeable {
                     layer?.borderWidth = 0
                     label.textColor = MD3.onSuccessContainer
                 } else if ms < 800 {
-                    let dark = MD3.isDark
-                    layer?.backgroundColor = dark ? NSColor(srgbRed: 0.35, green: 0.25, blue: 0.05, alpha: 1).cgColor : NSColor(srgbRed: 0.99, green: 0.93, blue: 0.80, alpha: 1).cgColor
+                    layer?.backgroundColor = MD3.warningContainer.cgColor
                     layer?.borderWidth = 0
-                    label.textColor = dark ? NSColor(srgbRed: 0.99, green: 0.80, blue: 0.40, alpha: 1) : NSColor(srgbRed: 0.60, green: 0.40, blue: 0.00, alpha: 1)
+                    label.textColor = MD3.onWarningContainer
                 } else {
-                    let dark = MD3.isDark
-                    layer?.backgroundColor = dark ? NSColor(srgbRed: 0.35, green: 0.05, blue: 0.05, alpha: 1).cgColor : NSColor(srgbRed: 0.95, green: 0.85, blue: 0.85, alpha: 1).cgColor
+                    layer?.backgroundColor = MD3.errorContainer.cgColor
                     layer?.borderWidth = 0
-                    label.textColor = dark ? NSColor(srgbRed: 0.95, green: 0.70, blue: 0.70, alpha: 1) : NSColor(srgbRed: 0.70, green: 0.05, blue: 0.05, alpha: 1)
+                    label.textColor = MD3.onErrorContainer
                 }
             } else {
-                layer?.backgroundColor = MD3.surfaceContainer.cgColor
+                layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
                 layer?.borderWidth = 1
-                layer?.borderColor = MD3.outlineVariant.cgColor
+                layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.7).cgColor
                 label.textColor = MD3.onSurfaceVariant
             }
         }

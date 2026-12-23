@@ -26,7 +26,12 @@ enum ConsoleControlLayout {
     static func equalizePageActions(in view: NSView) {
         func actions(in parent: NSView) -> [MD3Button] {
             parent.subviews.flatMap { child in
-                if let button = child as? MD3Button, button.style != .segment, button.style != .nav {
+                if let button = child as? MD3Button,
+                   button.style != .segment,
+                   button.style != .nav,
+                   button.style != .icon,
+                   button.style != .iconPrimary,
+                   button.style != .iconDestructive {
                     return [button]
                 }
                 return actions(in: child)
