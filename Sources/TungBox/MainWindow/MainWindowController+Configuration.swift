@@ -19,10 +19,8 @@ extension MainWindowController {
             let containedSecret = LocalAPIConfiguration.containsSecret(in: parsed)
             let sanitized = LocalAPIConfiguration.removingSecret(from: parsed)
             let migratedPorts = ProxyModeConfig.migrateLegacyDefaultPorts(in: sanitized)
-            let withFallback = ProxyModeConfig.ensureFallbackGroup(in: migratedPorts.config)
-            let repaired = ConfigCompatibilityChecker.autoFix(config: withFallback.config)
-            if (containedSecret || migratedPorts.changed || withFallback.changed || !repaired.fixed.isEmpty),
-               let rendered = try? renderConfig(repaired.config) {
+            let repaired = ConfigCompatibilityChecker.autoFix(config: migratedPorts.config)
+            if (containedSecret || migratedPorts.changed || !repaired.fixed.isEmpty), let rendered = try? renderConfig(repaired.config) {
                 loaded = rendered
                 try? loaded.write(to: url, atomically: true, encoding: .utf8)
             }

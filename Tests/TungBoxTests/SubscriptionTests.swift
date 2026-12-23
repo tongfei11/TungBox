@@ -47,7 +47,7 @@ final class SubscriptionTests: XCTestCase {
         XCTAssertEqual(retried.nodeCount, 1)
     }
 
-    func testAutoSubscriptionNameParsingAndFallbackGroupGeneration() throws {
+    func testAutoSubscriptionNameParsing() throws {
         XCTAssertEqual(
             SubscriptionImporter.parseSubscriptionName(
                 contentDisposition: "attachment; filename*=UTF-8''TUNGCLOUD",
@@ -89,15 +89,6 @@ final class SubscriptionTests: XCTestCase {
             fetcher: { _ in (self.sampleYAML, "ClashMeta", info) }
         )
         XCTAssertEqual(prepared.resolvedName, "TUNGCLOUD")
-
-        let config = try XCTUnwrap(ConfigCodec.parseObject(from: prepared.config))
-        let outbounds = try XCTUnwrap(config["outbounds"] as? [[String: Any]])
-        let fallback = try XCTUnwrap(outbounds.first(where: { ($0["tag"] as? String) == TungBoxConfig.tagFallback }))
-        XCTAssertEqual(fallback["type"] as? String, "urltest")
-        XCTAssertEqual(fallback["tolerance"] as? Int, TungBoxConfig.fallbackToleranceMs)
-        let manual = try XCTUnwrap(outbounds.first(where: { ($0["tag"] as? String) == TungBoxConfig.tagManual }))
-        let manualMembers = manual["outbounds"] as? [String] ?? []
-        XCTAssertEqual(Array(manualMembers.prefix(2)), [TungBoxConfig.tagAuto, TungBoxConfig.tagFallback])
     }
 
     func testSelectionIndexPreservesActiveIdentityAndFallsBackToFirstUsable() {

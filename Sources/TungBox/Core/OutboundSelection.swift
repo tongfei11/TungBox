@@ -17,7 +17,7 @@ enum OutboundSelection {
             if let runtime = proxies?[current] as? [String: Any],
                let now = runtime["now"] as? String, !now.isEmpty {
                 let type = (runtime["type"] as? String ?? "").lowercased()
-                automatic = automatic || current == TungBoxConfig.tagAuto || current == TungBoxConfig.tagFallback || ["urltest", "url-test", "fallback"].contains(type)
+                automatic = automatic || current == TungBoxConfig.tagAuto || ["urltest", "url-test", "fallback"].contains(type)
                 current = now
             } else if let saved = groups.first(where: { $0.tag == current }) {
                 automatic = automatic || ["urltest", "url-test", "fallback"].contains(saved.type.lowercased())

@@ -222,12 +222,10 @@ enum AppUpdateCheckState {
 
 enum TungBoxConfig {
     static let tagAuto = "自动选择"
-    static let tagFallback = "故障转移"
     static let tagManual = "节点选择"
     static let tagGlobal = "全局"
     static let tagDirect = "direct"
     static let tagBlock = "block"
-    static let fallbackToleranceMs = 5000
 
     static let ruleSetPrivate = "geosite-private"
     static let ruleSetCN = "geosite-cn"

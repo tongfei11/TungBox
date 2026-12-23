@@ -408,18 +408,9 @@ enum SubscriptionImporter {
                 "idle_timeout": "10m",
                 "interrupt_exist_connections": true
             ], [
-                "type": "urltest",
-                "tag": TungBoxConfig.tagFallback,
-                "outbounds": nodeTags,
-                "url": TungBoxConfig.urlTestURL,
-                "interval": TungBoxConfig.urlTestIntervalString,
-                "tolerance": TungBoxConfig.fallbackToleranceMs,
-                "idle_timeout": "10m",
-                "interrupt_exist_connections": true
-            ], [
                 "type": "selector",
                 "tag": TungBoxConfig.tagManual,
-                "outbounds": [TungBoxConfig.tagAuto, TungBoxConfig.tagFallback] + nodeTags,
+                "outbounds": [TungBoxConfig.tagAuto] + nodeTags,
                 "default": TungBoxConfig.tagAuto,
                 "interrupt_exist_connections": true
             ]] + nodes + [
@@ -571,7 +562,7 @@ enum SubscriptionImporter {
     }
 
     private static func uniqueTag(_ tag: String, seen: Set<String>) -> String {
-        let reserved = Set([TungBoxConfig.tagAuto, TungBoxConfig.tagFallback, TungBoxConfig.tagManual, TungBoxConfig.tagDirect, TungBoxConfig.tagBlock])
+        let reserved = Set([TungBoxConfig.tagAuto, TungBoxConfig.tagManual, TungBoxConfig.tagDirect, TungBoxConfig.tagBlock])
         guard seen.contains(tag) || reserved.contains(tag) else { return tag }
 
         var index = 2
@@ -601,19 +592,9 @@ enum SubscriptionImporter {
                 "interrupt_exist_connections": true
             ],
             [
-                "type": "urltest",
-                "tag": TungBoxConfig.tagFallback,
-                "outbounds": nodeTags,
-                "url": TungBoxConfig.urlTestURL,
-                "interval": TungBoxConfig.urlTestIntervalString,
-                "tolerance": TungBoxConfig.fallbackToleranceMs,
-                "idle_timeout": "10m",
-                "interrupt_exist_connections": true
-            ],
-            [
                 "type": "selector",
                 "tag": TungBoxConfig.tagManual,
-                "outbounds": [TungBoxConfig.tagAuto, TungBoxConfig.tagFallback] + nodeTags,
+                "outbounds": [TungBoxConfig.tagAuto] + nodeTags,
                 "default": TungBoxConfig.tagAuto,
                 "interrupt_exist_connections": true
             ]

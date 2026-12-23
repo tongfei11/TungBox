@@ -164,10 +164,7 @@ extension MainWindowController {
         }
 
         let autoGroup = visibleGroups.first { $0.tag == TungBoxConfig.tagAuto }
-        let fallbackGroup = visibleGroups.first { $0.tag == TungBoxConfig.tagFallback }
-        let mainGroups = visibleGroups.filter {
-            $0.tag != TungBoxConfig.tagAuto && $0.tag != TungBoxConfig.tagFallback
-        }
+        let mainGroups = visibleGroups.filter { $0.tag != TungBoxConfig.tagAuto }
 
         let nodeByTag = Dictionary(uniqueKeysWithValues: nodes.map { ($0.tag, $0) })
         let customOrder = Dictionary(uniqueKeysWithValues: customNodeGroups.enumerated().map { ($0.element.name, $0.offset) })
@@ -253,30 +250,11 @@ extension MainWindowController {
         }
 
         if let autoGroup {
-            let autoCard = collapsibleGroupCard(
-                group: autoGroup,
-                nodeByTag: nodeByTag,
-                isExpanded: isAutoGroupExpanded,
-                toggleSelector: #selector(toggleAutoGroupExpanded)
-            )
+            let autoCard = collapsibleAutoGroupCard(group: autoGroup, nodeByTag: nodeByTag)
             nodeGroupsStack.addArrangedSubview(autoCard)
             NSLayoutConstraint.activate([
                 autoCard.leadingAnchor.constraint(equalTo: nodeGroupsStack.leadingAnchor),
                 autoCard.trailingAnchor.constraint(equalTo: nodeGroupsStack.trailingAnchor)
-            ])
-        }
-
-        if let fallbackGroup {
-            let fallbackCard = collapsibleGroupCard(
-                group: fallbackGroup,
-                nodeByTag: nodeByTag,
-                isExpanded: isFallbackGroupExpanded,
-                toggleSelector: #selector(toggleFallbackGroupExpanded)
-            )
-            nodeGroupsStack.addArrangedSubview(fallbackCard)
-            NSLayoutConstraint.activate([
-                fallbackCard.leadingAnchor.constraint(equalTo: nodeGroupsStack.leadingAnchor),
-                fallbackCard.trailingAnchor.constraint(equalTo: nodeGroupsStack.trailingAnchor)
             ])
         }
     }
@@ -286,23 +264,13 @@ extension MainWindowController {
         refreshNodeGroupsView()
     }
 
-    @objc func toggleFallbackGroupExpanded() {
-        isFallbackGroupExpanded.toggle()
-        refreshNodeGroupsView()
-    }
-
-    private func collapsibleGroupCard(
-        group: NodeGroupInfo,
-        nodeByTag: [String: NodeInfo],
-        isExpanded: Bool,
-        toggleSelector: Selector
-    ) -> NSView {
+    private func collapsibleAutoGroupCard(group: NodeGroupInfo, nodeByTag: [String: NodeInfo]) -> NSView {
         let card = MD3Panel()
         card.type = .elevated
         card.translatesAutoresizingMaskIntoConstraints = false
 
         let chevron = NSImageView()
-        let symbolName = isExpanded ? "chevron.down" : "chevron.right"
+        let symbolName = isAutoGroupExpanded ? "chevron.down" : "chevron.right"
         if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
             img.isTemplate = true
             chevron.image = img
@@ -316,7 +284,7 @@ extension MainWindowController {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         let members = group.members.isEmpty ? nodes.map(\.tag) : group.members
-        let metaLabel = NSTextField(labelWithString: "· \(groupDisplayType(for: group)) · \(members.count)/\(members.count)")
+        let metaLabel = NSTextField(labelWithString: "· \(groupDisplayType(group.type)) · \(members.count)/\(members.count)")
         metaLabel.font = .systemFont(ofSize: 10, weight: .medium)
         metaLabel.textColor = MD3.onSurfaceVariant
         metaLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -334,12 +302,11 @@ extension MainWindowController {
         headerTapArea.spacing = 6
         headerTapArea.alignment = .centerY
         headerTapArea.translatesAutoresizingMaskIntoConstraints = false
-        let click = NSClickGestureRecognizer(target: self, action: toggleSelector)
+        let click = NSClickGestureRecognizer(target: self, action: #selector(toggleAutoGroupExpanded))
         headerTapArea.addGestureRecognizer(click)
 
-        let toggleButton = makeCustomGroupCardButton(title: isExpanded ? "收起" : "展开", style: .text) { [weak self] in
-            guard let self else { return }
-            self.perform(toggleSelector)
+        let toggleButton = makeCustomGroupCardButton(title: isAutoGroupExpanded ? "收起" : "展开", style: .text) { [weak self] in
+            self?.toggleAutoGroupExpanded()
         }
 
         let currentDelay = groupDelay(group: group, nodeByTag: nodeByTag)
@@ -374,7 +341,7 @@ extension MainWindowController {
             headerActions.centerYAnchor.constraint(equalTo: headerTapArea.centerYAnchor)
         ]
 
-        if isExpanded {
+        if isAutoGroupExpanded {
             let grid = NSStackView()
             grid.orientation = .vertical
             grid.spacing = 8
@@ -517,18 +484,11 @@ extension MainWindowController {
         let isAutoGroup = ["urltest", "url-test", "fallback"].contains(group.type.lowercased())
         let groupCurrent = currentSelection(for: group.tag)
         let isSelectedAuto = groupCurrent == TungBoxConfig.tagAuto || NodeGroupProjector.isCompanionAutoTag(groupCurrent)
-        let isSelectedFallback = groupCurrent == TungBoxConfig.tagFallback
         let headerStatusText: String
         let headerStatusColor: NSColor
         if !isAutoGroup && (isPrimaryGroup || isCustomGroup) {
             if isGroupActiveAsPrimary {
-                if isSelectedAuto {
-                    headerStatusText = "已生效 · 自动选择"
-                } else if isSelectedFallback {
-                    headerStatusText = "已生效 · 故障转移"
-                } else {
-                    headerStatusText = "已生效 · \(resolved.name)"
-                }
+                headerStatusText = isSelectedAuto ? "已生效 · 自动选择" : "已生效 · \(resolved.name)"
                 headerStatusColor = MD3.primary
             } else {
                 headerStatusText = "未生效"
@@ -797,9 +757,6 @@ extension MainWindowController {
     }
 
     func specialNodeType(_ tag: String) -> String {
-        if tag == TungBoxConfig.tagFallback {
-            return "fallback"
-        }
         if let group = nodeGroups.first(where: { $0.tag == tag }) {
             return group.type.lowercased()
         }
@@ -809,13 +766,6 @@ extension MainWindowController {
         case TungBoxConfig.tagBlock: return "reject"
         default: return "outbound"
         }
-    }
-
-    func groupDisplayType(for group: NodeGroupInfo) -> String {
-        if group.tag == TungBoxConfig.tagFallback {
-            return "Fallback"
-        }
-        return groupDisplayType(group.type)
     }
 
     func groupDisplayType(_ type: String) -> String {
