@@ -458,7 +458,43 @@ extension MainWindowController {
         if isLANPageSelected(), now - lastLANARPProbeTime >= 20 {
             refreshLANNetworkInfo(forceARP: true)
         }
+        probeLANHostnamesIfNeeded()
         refreshLANPageIfVisible()
+    }
+
+    private func probeLANHostnamesIfNeeded() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let online = lanDeviceTracker.snapshots().online
+        let targets = online.map(\.ip).filter { ip in
+            guard let last = lanHostnameProbeTimes[ip] else { return true }
+            return now - last >= 300
+        }
+        guard !targets.isEmpty else { return }
+        for ip in targets {
+            lanHostnameProbeTimes[ip] = now
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var resolved: [(String, String)] = []
+            for ip in targets {
+                if let host = LANNetworkInfo.resolveHostname(forIP: ip) {
+                    resolved.append((ip, host))
+                }
+            }
+            guard !resolved.isEmpty else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                var changed = false
+                for (ip, host) in resolved {
+                    if self.lanDeviceTracker.updateResolvedHostname(ip: ip, hostname: host) {
+                        changed = true
+                    }
+                }
+                if changed {
+                    self.persistLANDevices(force: false)
+                    self.refreshLANPageIfVisible()
+                }
+            }
+        }
     }
 
     func persistLANDevices(force: Bool) {
@@ -566,10 +602,13 @@ extension MainWindowController {
             addMasterEmptyHint("暂无在线局域网设备", to: stack)
         } else {
             for device in grouped.online {
+                let subtitle = device.hasReadableName
+                    ? "\(device.ip) · \(device.accessType.shortName)"
+                    : device.accessType.displayName
                 let row = LANMasterRowView(
                     iconName: device.icon.rawValue,
                     title: device.displayName,
-                    subtitle: "\(device.ip) · \(device.accessType.displayName)",
+                    subtitle: subtitle,
                     badge: "\(device.activeConnections) 连接",
                     activeDot: true,
                     selected: lanSelectedItem == .device(device.ip)
@@ -595,10 +634,13 @@ extension MainWindowController {
             addMasterEmptyHint("暂无离线记录", to: stack)
         } else {
             for device in grouped.offline {
+                let subtitle = device.hasReadableName
+                    ? "\(device.ip) · \(formatRelativeLANTime(device.lastSeenAt))"
+                    : formatRelativeLANTime(device.lastSeenAt)
                 let row = LANMasterRowView(
                     iconName: device.icon.rawValue,
                     title: device.displayName,
-                    subtitle: "\(device.ip) · \(formatRelativeLANTime(device.lastSeenAt))",
+                    subtitle: subtitle,
                     badge: nil,
                     activeDot: nil,
                     muted: true,
@@ -1375,7 +1417,7 @@ extension MainWindowController {
         dialog.onConfirm = { [weak self, weak dialog] in
             guard let self else { return }
             let iconIndex = iconPopup.indexOfSelectedItem
-            let icon = LANDeviceIcon.allCases.indices.contains(iconIndex) ? LANDeviceIcon.allCases[iconIndex] : .network
+            let icon = LANDeviceIcon.allCases.indices.contains(iconIndex) ? LANDeviceIcon.allCases[iconIndex] : .other
             self.lanDeviceTracker.updateMetadata(ip: ip, customName: nameField.stringValue, icon: icon)
             self.persistLANDevices(force: true)
             self.refreshLANPage()

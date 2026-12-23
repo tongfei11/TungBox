@@ -194,6 +194,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var lanAddresses: [LANInterfaceAddress] = []
     var lanSelectedIP: String?
     var lanARPTable: [String: String] = [:]
+    var lanHostnameProbeTimes: [String: TimeInterval] = [:]
     var lastLANARPProbeTime: TimeInterval = 0
     var lastLANDevicesPersistTime: TimeInterval = 0
     var isProbingLANNetwork = false

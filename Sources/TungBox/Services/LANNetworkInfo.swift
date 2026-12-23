@@ -181,6 +181,33 @@ enum LANNetworkInfo {
         return normalizedParts.joined(separator: ":")
     }
 
+    /// Resolves a reverse DNS / mDNS hostname for an IPv4 address using POSIX `getnameinfo`.
+    static func resolveHostname(forIP ip: String) -> String? {
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        guard inet_pton(AF_INET, ip, &addr.sin_addr) == 1 else { return nil }
+
+        var hostBuffer = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let result = withUnsafePointer(to: &addr) { ptr in
+            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                getnameinfo(
+                    sockPtr,
+                    socklen_t(MemoryLayout<sockaddr_in>.size),
+                    &hostBuffer,
+                    socklen_t(hostBuffer.count),
+                    nil,
+                    0,
+                    NI_NAMEREQD
+                )
+            }
+        }
+        guard result == 0 else { return nil }
+        let host = decodeNullTerminatedUTF8(hostBuffer).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty, host != ip else { return nil }
+        return host
+    }
+
     private static func decodeNullTerminatedUTF8(_ buffer: [CChar]) -> String {
         let end = buffer.firstIndex(of: 0) ?? buffer.count
         let bytes = buffer[..<end].map { UInt8(bitPattern: $0) }

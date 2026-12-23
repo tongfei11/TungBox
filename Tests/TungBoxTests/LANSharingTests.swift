@@ -287,6 +287,87 @@ final class LANSharingTests: XCTestCase {
         )
     }
 
+    func testDeviceIdentifierUsesHostnameDomainFingerprintsAndNonRandomMAC() throws {
+        // 1. Hostname parsing & icon inference.
+        let macbook = try XCTUnwrap(LANDeviceIdentifier.identifyFromHostname("Thomas-MacBook-Pro.local."))
+        XCTAssertEqual(macbook.name, "Thomas-MacBook-Pro")
+        XCTAssertEqual(macbook.icon, .laptop)
+
+        let ipad = try XCTUnwrap(LANDeviceIdentifier.identifyFromHostname("iPad-Air.lan"))
+        XCTAssertEqual(ipad.name, "iPad-Air")
+        XCTAssertEqual(ipad.icon, .ipad)
+
+        XCTAssertNil(LANDeviceIdentifier.identifyFromHostname("192.168.22.18"))
+
+        // 2. Domain fingerprint identification (works even with randomized MAC).
+        let xiaomi = try XCTUnwrap(LANDeviceIdentifier.identifyFromDomains(["api.miui.com:443", "cdn.example.com:443"]))
+        XCTAssertEqual(xiaomi.name, "小米手机")
+        XCTAssertEqual(xiaomi.icon, .iphone)
+
+        let nintendo = try XCTUnwrap(LANDeviceIdentifier.identifyFromDomains(["e0d67c509fb203858ebcb2fe3f88c2aa.baas.nintendo.com:443"]))
+        XCTAssertEqual(nintendo.name, "Nintendo Switch")
+        XCTAssertEqual(nintendo.icon, .console)
+
+        let windows = try XCTUnwrap(LANDeviceIdentifier.identifyFromDomains(["fe2cr.update.microsoft.com:443", "www.msftconnecttest.com:80"]))
+        XCTAssertEqual(windows.name, "Windows PC")
+        XCTAssertEqual(windows.icon, .desktop)
+
+        // 3. Randomized MAC vs real OUI.
+        XCTAssertTrue(LANDeviceIdentifier.isRandomizedMAC("36:82:0f:9a:cd:c0"))
+        XCTAssertNil(LANDeviceIdentifier.identifyFromMAC("36:82:0f:9a:cd:c0"))
+        XCTAssertFalse(LANDeviceIdentifier.isRandomizedMAC("28:6c:07:11:22:33"))
+        let ouiHit = try XCTUnwrap(LANDeviceIdentifier.identifyFromMAC("28:6c:07:11:22:33"))
+        XCTAssertEqual(ouiHit.name, "小米设备")
+        XCTAssertEqual(ouiHit.icon, .iphone)
+
+        // 4. Backward compatibility decoding legacy icon names.
+        let legacyNetwork = try JSONDecoder().decode(LANDeviceIcon.self, from: Data("\"network\"".utf8))
+        let legacyTV = try JSONDecoder().decode(LANDeviceIcon.self, from: Data("\"appletv\"".utf8))
+        XCTAssertEqual(legacyNetwork, .other)
+        XCTAssertEqual(legacyTV, .other)
+    }
+
+    func testTrackerAutoIdentifiesDeviceAndRespectsManualOverrides() {
+        let tracker = LANDeviceTracker()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        tracker.update(
+            connectionsByPort: [
+                TungBoxConfig.userClashAPIPort: [
+                    ConnectionInfo(id: "c1", network: "tcp", status: "成功", source: "192.168.22.18:50000", destination: "api.miui.com:443", rule: "DIRECT", outbound: "direct", upload: 100, download: 500, inboundTag: "lan-mixed-in")
+                ]
+            ],
+            localIPs: ["127.0.0.1", "192.168.22.21"],
+            arpTable: ["192.168.22.18": "36:82:0f:9a:cd:c0"],
+            now: t0
+        )
+        let detected = tracker.snapshot(forIP: "192.168.22.18", now: t0)
+        XCTAssertEqual(detected?.displayName, "小米手机")
+        XCTAssertEqual(detected?.icon, .iphone)
+        XCTAssertEqual(detected?.hasReadableName, true)
+
+        // Resolved hostname upgrades name and icon when user has not customized them.
+        XCTAssertTrue(tracker.updateResolvedHostname(ip: "192.168.22.18", hostname: "Thomas-iPad.local"))
+        let fromHost = tracker.snapshot(forIP: "192.168.22.18", now: t0)
+        XCTAssertEqual(fromHost?.displayName, "Thomas-iPad")
+        XCTAssertEqual(fromHost?.icon, .ipad)
+
+        // Manual edit takes precedence and is not overwritten by later detections.
+        tracker.updateMetadata(ip: "192.168.22.18", customName: "主力机", icon: .desktop)
+        tracker.update(
+            connectionsByPort: [
+                TungBoxConfig.userClashAPIPort: [
+                    ConnectionInfo(id: "c2", network: "tcp", status: "成功", source: "192.168.22.18:50001", destination: "api.miui.com:443", rule: "DIRECT", outbound: "direct", upload: 200, download: 800, inboundTag: "lan-mixed-in")
+                ]
+            ],
+            localIPs: ["127.0.0.1", "192.168.22.21"],
+            arpTable: ["192.168.22.18": "36:82:0f:9a:cd:c0"],
+            now: t0.addingTimeInterval(2)
+        )
+        let manual = tracker.snapshot(forIP: "192.168.22.18", now: t0.addingTimeInterval(2))
+        XCTAssertEqual(manual?.displayName, "主力机")
+        XCTAssertEqual(manual?.icon, .desktop)
+    }
+
     func testTrayActiveStateIncludesLANProxyAndConsolePagesAreContiguous() {
         XCTAssertTrue(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: true))
         XCTAssertFalse(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: false))

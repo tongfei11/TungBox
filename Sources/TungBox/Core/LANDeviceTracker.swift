@@ -10,6 +10,13 @@ enum LANDeviceAccessType: String, Codable, Equatable, Sendable {
         case .gateway: return "局域网网关"
         }
     }
+
+    var shortName: String {
+        switch self {
+        case .proxy: return "代理"
+        case .gateway: return "网关"
+        }
+    }
 }
 
 enum LANDeviceIcon: String, CaseIterable, Codable, Equatable, Sendable {
@@ -17,20 +24,24 @@ enum LANDeviceIcon: String, CaseIterable, Codable, Equatable, Sendable {
     case ipad
     case laptop = "laptopcomputer"
     case desktop = "desktopcomputer"
-    case tv = "appletv"
     case console = "gamecontroller"
-    case network
+    case other = "cpu"
 
     var displayName: String {
         switch self {
         case .iphone: return "手机"
         case .ipad: return "平板"
-        case .laptop: return "笔记本"
-        case .desktop: return "台式机"
-        case .tv: return "电视 / 盒子"
+        case .laptop: return "MacBook / 笔记本"
+        case .desktop: return "PC"
         case .console: return "游戏主机"
-        case .network: return "通用设备"
+        case .other: return "其他"
         }
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        self = LANDeviceIcon(rawValue: raw) ?? .other
     }
 }
 
@@ -38,6 +49,10 @@ struct LANDeviceRecord: Codable, Equatable, Sendable {
     var ip: String
     var mac: String?
     var customName: String?
+    var detectedName: String?
+    var detectedIcon: LANDeviceIcon?
+    var detectedConfidence: Int?
+    var hasCustomIcon: Bool?
     var icon: LANDeviceIcon
     var lastSeenAt: Date
     var lastAccessType: LANDeviceAccessType
@@ -49,6 +64,7 @@ struct LANDeviceSnapshot: Equatable, Sendable {
     var ip: String
     var mac: String?
     var customName: String?
+    var detectedName: String?
     var icon: LANDeviceIcon
     var isOnline: Bool
     var activeConnections: Int
@@ -60,8 +76,15 @@ struct LANDeviceSnapshot: Equatable, Sendable {
     var lastSeenAt: Date
 
     var displayName: String {
-        let trimmed = customName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return trimmed.isEmpty ? ip : trimmed
+        let custom = customName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !custom.isEmpty { return custom }
+        let detected = detectedName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !detected.isEmpty { return detected }
+        return ip
+    }
+
+    var hasReadableName: Bool {
+        displayName != ip
     }
 }
 
@@ -89,7 +112,7 @@ final class LANDeviceTracker {
     }
 
     /// Updates tracked devices from the latest Clash API snapshot.
-    /// Returns true if the persistent record list changed (new device, MAC resolved, or traffic updated).
+    /// Returns true if the persistent record list changed (new device, MAC/identity resolved, or traffic updated).
     @discardableResult
     func update(
         connectionsByPort: [Int: [ConnectionInfo]],
@@ -104,6 +127,7 @@ final class LANDeviceTracker {
         var accessTypeByIP: [String: LANDeviceAccessType] = [:]
         var deltaUploadByIP: [String: Int64] = [:]
         var deltaDownloadByIP: [String: Int64] = [:]
+        var destinationsByIP: [String: [String]] = [:]
         var nextConnBytes: [String: (ip: String, upload: Int, download: Int)] = [:]
         var mutated = false
 
@@ -129,6 +153,9 @@ final class LANDeviceTracker {
                 activeCounts[sourceIP, default: 0] += 1
                 deltaUploadByIP[sourceIP] = SaturatingArithmetic.add(deltaUploadByIP[sourceIP] ?? 0, deltaUp)
                 deltaDownloadByIP[sourceIP] = SaturatingArithmetic.add(deltaDownloadByIP[sourceIP] ?? 0, deltaDown)
+                if !conn.destination.isEmpty {
+                    destinationsByIP[sourceIP, default: []].append(conn.destination)
+                }
 
                 let access: LANDeviceAccessType
                 if conn.inboundTag == LANSharingConfig.lanProxyInboundTag {
@@ -153,6 +180,11 @@ final class LANDeviceTracker {
 
             let resolvedMAC = arpTable[ip]
             let access = accessTypeByIP[ip] ?? .proxy
+            let inferred = LANDeviceIdentifier.identify(
+                domains: destinationsByIP[ip] ?? [],
+                mac: resolvedMAC ?? recordsByIP[ip]?.mac
+            )
+
             if var existing = recordsByIP[ip] {
                 if let resolvedMAC, existing.mac != resolvedMAC {
                     existing.mac = resolvedMAC
@@ -160,6 +192,9 @@ final class LANDeviceTracker {
                 }
                 if existing.lastAccessType != access {
                     existing.lastAccessType = access
+                    mutated = true
+                }
+                if let inferred, applyDetectedIdentity(inferred, to: &existing) {
                     mutated = true
                 }
                 existing.lastSeenAt = now
@@ -173,21 +208,63 @@ final class LANDeviceTracker {
                 }
                 recordsByIP[ip] = existing
             } else {
-                recordsByIP[ip] = LANDeviceRecord(
+                var record = LANDeviceRecord(
                     ip: ip,
                     mac: resolvedMAC,
                     customName: nil,
-                    icon: .network,
+                    detectedName: inferred?.name,
+                    detectedIcon: inferred?.icon,
+                    detectedConfidence: inferred?.confidence,
+                    hasCustomIcon: false,
+                    icon: inferred?.icon ?? .other,
                     lastSeenAt: now,
                     lastAccessType: access,
                     totalUpload: deltaUp,
                     totalDownload: deltaDown
                 )
+                if let inferred {
+                    _ = applyDetectedIdentity(inferred, to: &record)
+                }
+                recordsByIP[ip] = record
                 mutated = true
             }
         }
 
         return mutated
+    }
+
+    @discardableResult
+    func updateResolvedHostname(ip: String, hostname: String) -> Bool {
+        guard var record = recordsByIP[ip],
+              let identity = LANDeviceIdentifier.identifyFromHostname(hostname) else { return false }
+        let changed = applyDetectedIdentity(identity, to: &record)
+        if changed {
+            recordsByIP[ip] = record
+        }
+        return changed
+    }
+
+    private func applyDetectedIdentity(_ identity: LANDeviceIdentity, to record: inout LANDeviceRecord) -> Bool {
+        let currentConfidence = record.detectedConfidence ?? 0
+        guard identity.confidence >= currentConfidence else { return false }
+        var changed = false
+        if record.detectedName != identity.name {
+            record.detectedName = identity.name
+            changed = true
+        }
+        if record.detectedIcon != identity.icon {
+            record.detectedIcon = identity.icon
+            changed = true
+        }
+        if record.detectedConfidence != identity.confidence {
+            record.detectedConfidence = identity.confidence
+            changed = true
+        }
+        if record.hasCustomIcon != true, record.icon != identity.icon {
+            record.icon = identity.icon
+            changed = true
+        }
+        return changed
     }
 
     func resetTransientState() {
@@ -205,11 +282,13 @@ final class LANDeviceTracker {
         for record in recordsByIP.values {
             let activeCount = activeConnectionsByIP[record.ip] ?? 0
             let isOnline = activeCount > 0 || now.timeIntervalSince(record.lastSeenAt) <= onlineGraceInterval
+            let resolvedIcon = (record.hasCustomIcon == true) ? record.icon : (record.detectedIcon ?? record.icon)
             let snapshot = LANDeviceSnapshot(
                 ip: record.ip,
                 mac: record.mac,
                 customName: record.customName,
-                icon: record.icon,
+                detectedName: record.detectedName,
+                icon: resolvedIcon,
                 isOnline: isOnline,
                 activeConnections: activeCount,
                 accessType: record.lastAccessType,
@@ -259,6 +338,7 @@ final class LANDeviceTracker {
         let trimmed = customName?.trimmingCharacters(in: .whitespacesAndNewlines)
         record.customName = (trimmed?.isEmpty == false) ? trimmed : nil
         record.icon = icon
+        record.hasCustomIcon = true
         recordsByIP[ip] = record
         return true
     }
