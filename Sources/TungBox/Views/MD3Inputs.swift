@@ -815,20 +815,35 @@ private final class MD3DropdownOptionRow: NSView {
     var onSelect: ((Int) -> Void)?
     var onHoverChange: ((Int) -> Void)?
 
+    private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
     private let checkIcon = NSImageView()
     private var trackingArea: NSTrackingArea?
     private let hasAttributedTitle: Bool
+    private let hasLeadingIcon: Bool
+    private let attributedTintColor: NSColor?
 
     init(index: Int, item: NSMenuItem, font: NSFont, selected: Bool) {
         self.itemIndex = index
         self.isItemEnabled = item.isEnabled
         self.isSelectedOption = selected
         self.hasAttributedTitle = (item.attributedTitle?.length ?? 0) > 0
+        self.hasLeadingIcon = (item.image != nil)
+        if let attr = item.attributedTitle, attr.length > 0 {
+            self.attributedTintColor = attr.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        } else {
+            self.attributedTintColor = nil
+        }
         super.init(frame: .zero)
 
         wantsLayer = true
         layer?.cornerRadius = 11
+
+        iconView.image = item.image
+        iconView.imageScaling = .scaleProportionallyDown
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.isHidden = !hasLeadingIcon
+        addSubview(iconView)
 
         titleLabel.isEditable = false
         titleLabel.isSelectable = false
@@ -852,9 +867,8 @@ private final class MD3DropdownOptionRow: NSView {
         checkIcon.translatesAutoresizingMaskIntoConstraints = false
         addSubview(checkIcon)
 
-        NSLayoutConstraint.activate([
+        var constraints: [NSLayoutConstraint] = [
             heightAnchor.constraint(equalToConstant: 34),
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: checkIcon.leadingAnchor, constant: -8),
 
@@ -862,7 +876,19 @@ private final class MD3DropdownOptionRow: NSView {
             checkIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
             checkIcon.widthAnchor.constraint(equalToConstant: 14),
             checkIcon.heightAnchor.constraint(equalToConstant: 14)
-        ])
+        ]
+        if hasLeadingIcon {
+            constraints.append(contentsOf: [
+                iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+                iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
+                iconView.widthAnchor.constraint(equalToConstant: 14),
+                iconView.heightAnchor.constraint(equalToConstant: 14),
+                titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8)
+            ])
+        } else {
+            constraints.append(titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12))
+        }
+        NSLayoutConstraint.activate(constraints)
 
         updateVisuals()
     }
@@ -903,25 +929,28 @@ private final class MD3DropdownOptionRow: NSView {
             if !hasAttributedTitle {
                 titleLabel.textColor = MD3.onSurface.withAlphaComponent(0.38)
             }
+            iconView.contentTintColor = MD3.onSurface.withAlphaComponent(0.38)
             alphaValue = 0.5
             return
         }
         alphaValue = 1.0
         var bg: NSColor = isSelectedOption ? MD3.secondaryContainer : .clear
         let fg: NSColor = isSelectedOption ? MD3.onSecondaryContainer : MD3.onSurface
+        let hoverTint = attributedTintColor ?? (isSelectedOption ? MD3.onSecondaryContainer : MD3.onSurface)
         if isHighlightedOption {
-            bg = bg.applyingMD3StateLayer(tint: isSelectedOption ? MD3.onSecondaryContainer : MD3.onSurface, opacity: 0.08)
+            bg = bg.applyingMD3StateLayer(tint: hoverTint, opacity: 0.08)
         }
         layer?.backgroundColor = bg.cgColor
         if !hasAttributedTitle {
             titleLabel.textColor = fg
         }
+        iconView.contentTintColor = attributedTintColor ?? fg
         checkIcon.contentTintColor = MD3.onSecondaryContainer
     }
 }
 
 @MainActor
-private final class MD3DropdownMenuController {
+final class MD3DropdownMenuController {
     private weak var anchorView: NSView?
     private let panel: NSPanel
     private var optionRows: [MD3DropdownOptionRow] = []
@@ -937,6 +966,8 @@ private final class MD3DropdownMenuController {
         items: [NSMenuItem],
         selectedIndex: Int,
         font: NSFont,
+        alignTrailing: Bool = false,
+        minWidth: CGFloat = 0,
         onSelect: @escaping (Int) -> Void,
         onDismiss: @escaping () -> Void
     ) {
@@ -951,6 +982,7 @@ private final class MD3DropdownMenuController {
         let rowSpacing: CGFloat = 2
         let maxVisibleRows = 8
 
+        let hasAnyIcon = items.contains { !$0.isSeparatorItem && $0.image != nil }
         let textAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: font.pointSize, weight: .semibold)]
         let maxItemTextWidth = items.reduce(CGFloat(0)) { partial, item in
             if item.isSeparatorItem { return partial }
@@ -962,7 +994,8 @@ private final class MD3DropdownMenuController {
             }
             return max(partial, ceil(w))
         }
-        let cardWidth = max(anchor.bounds.width, min(maxItemTextWidth + 56, 360))
+        let horizontalExtra: CGFloat = hasAnyIcon ? 74 : 56
+        let cardWidth = max(max(anchor.bounds.width, minWidth), min(maxItemTextWidth + horizontalExtra, 360))
 
         let visibleItemsCount = items.filter { !$0.isSeparatorItem }.count
         let separatorCount = items.count - visibleItemsCount
@@ -1093,9 +1126,14 @@ private final class MD3DropdownMenuController {
             let anchorOnScreen = window.convertToScreen(anchorInWindow)
             let screenFrame = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
 
-            var originX = anchorOnScreen.minX - shadowPad
+            var originX = alignTrailing
+                ? (anchorOnScreen.maxX - cardWidth - shadowPad)
+                : (anchorOnScreen.minX - shadowPad)
             if originX + panelSize.width > screenFrame.maxX - 4 {
                 originX = max(screenFrame.minX + 4, screenFrame.maxX - 4 - panelSize.width)
+            }
+            if originX < screenFrame.minX + 4 {
+                originX = screenFrame.minX + 4
             }
 
             let gap: CGFloat = 4
@@ -1107,7 +1145,7 @@ private final class MD3DropdownMenuController {
             window.addChildWindow(panel, ordered: .above)
         }
 
-        highlightedIndex = selectedIndex
+        highlightedIndex = selectedIndex >= 0 ? selectedIndex : nil
         updateRowHighlights()
     }
 

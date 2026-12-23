@@ -202,16 +202,16 @@ extension MainWindowController {
         message: String = "请输入订阅配置 URL，名称留空将自动获取。",
         prefilledURL: String = ""
     ) {
+        let nameField = MD3TextField()
+        nameField.placeholderString = "留空则自动获取"
+
         let urlField = MD3TextField()
         urlField.stringValue = prefilledURL
         urlField.placeholderString = "https://..."
 
-        let nameField = MD3TextField()
-        nameField.placeholderString = "留空则自动获取 (如: TUNGCLOUD)"
-
         let container = makeSubscriptionFormContainer(fields: [
-            ("订阅链接", urlField),
-            ("订阅名称（选填）", nameField)
+            ("订阅名称（选填）", nameField),
+            ("订阅链接", urlField)
         ])
 
         let dialog = showMD3Dialog(

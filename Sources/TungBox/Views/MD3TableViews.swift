@@ -191,6 +191,15 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
     var onDelete: (() -> Void)?
     var onSwitch: (() -> Void)?
     private var trackingArea: NSTrackingArea?
+    private var activeActionMenu: MD3DropdownMenuController?
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            activeActionMenu?.close()
+            activeActionMenu = nil
+        }
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect); setup()
@@ -485,7 +494,7 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         deleteItem.target = self
         deleteItem.attributedTitle = NSAttributedString(
             string: "删除",
-            attributes: [.foregroundColor: MD3.error, .font: NSFont.menuFont(ofSize: 0)]
+            attributes: [.foregroundColor: MD3.error, .font: NSFont.systemFont(ofSize: 13, weight: .medium)]
         )
         if let icon = NSImage(systemSymbolName: "trash", accessibilityDescription: "删除") {
             icon.isTemplate = true
@@ -497,8 +506,33 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
     }
 
     @objc private func menuButtonClicked() {
+        if let existing = activeActionMenu {
+            existing.close()
+            activeActionMenu = nil
+            return
+        }
         let menu = makeActionMenu()
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: menuButton)
+        let items = menu.items
+        let controller = MD3DropdownMenuController(
+            anchor: menuButton,
+            items: items,
+            selectedIndex: -1,
+            font: .systemFont(ofSize: 13),
+            alignTrailing: true,
+            minWidth: 120,
+            onSelect: { [weak self] index in
+                guard let self, items.indices.contains(index) else { return }
+                let item = items[index]
+                if let action = item.action {
+                    NSApp.sendAction(action, to: item.target ?? self, from: item)
+                }
+            },
+            onDismiss: { [weak self] in
+                self?.activeActionMenu = nil
+            }
+        )
+        activeActionMenu = controller
+        controller.show()
     }
 
     @objc func menuRefreshClicked() {
