@@ -166,14 +166,14 @@ extension MainWindowController {
         let nameField = MD3TextField()
         nameField.placeholderString = "订阅名称 (如: Xboard)"
         nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-        nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        nameField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+        nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let urlField = MD3TextField()
         urlField.placeholderString = "https://..."
         urlField.translatesAutoresizingMaskIntoConstraints = false
-        urlField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-        urlField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        urlField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+        urlField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let stack = NSStackView(views: [nameField, urlField])
         stack.orientation = .vertical
@@ -284,15 +284,15 @@ extension MainWindowController {
         nameField.stringValue = subscription.name
         nameField.placeholderString = "订阅名称"
         nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-        nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        nameField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+        nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let urlField = MD3TextField()
         urlField.stringValue = subscription.url
         urlField.placeholderString = "https://..."
         urlField.translatesAutoresizingMaskIntoConstraints = false
-        urlField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-        urlField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        urlField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+        urlField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let stack = NSStackView(views: [nameField, urlField])
         stack.orientation = .vertical
@@ -787,14 +787,14 @@ extension MainWindowController {
             let nameField = MD3TextField()
             nameField.placeholderString = "订阅名称 (如: 机场名)"
             nameField.translatesAutoresizingMaskIntoConstraints = false
-            nameField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-            nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            nameField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+            nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
             let urlField = MD3TextField()
             urlField.stringValue = text
             urlField.translatesAutoresizingMaskIntoConstraints = false
-            urlField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-            urlField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            urlField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+            urlField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
             let stack = NSStackView(views: [nameField, urlField])
             stack.orientation = .vertical; stack.spacing = 12; stack.alignment = .leading

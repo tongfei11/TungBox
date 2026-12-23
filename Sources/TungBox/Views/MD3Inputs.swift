@@ -1186,6 +1186,9 @@ private final class MD3DropdownMenuController {
 // MARK: - MD3 PopUp Button
 
 final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
+    // The custom filled background occupies the full bounds, unlike AppKit's bezel.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
     private var isHovered = false {
         didSet {
             needsDisplay = true
@@ -1231,7 +1234,7 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
         if isBorderless {
             return NSSize(width: max(40, titleSize.width + 16), height: 24)
         }
-        return NSSize(width: max(100, titleSize.width + 48), height: 36)
+        return NSSize(width: max(100, titleSize.width + 48), height: ConsoleControlLayout.actionHeight)
     }
 
     override func selectItem(at index: Int) {
@@ -1357,8 +1360,8 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
             .paragraphStyle: paragraphStyle
         ]
 
-        let textX: CGFloat = isBorderless ? 0 : 12
-        let textRightMargin: CGFloat = isBorderless ? 16 : 36
+        let textX: CGFloat = isBorderless ? 0 : 14
+        let textRightMargin: CGFloat = isBorderless ? 16 : 38
 
         // Prefer the selected item's attributed title (the rule-type popup uses it to
         // grey the Chinese half); fall back to the plain title for other popups.

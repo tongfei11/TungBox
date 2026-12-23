@@ -66,7 +66,7 @@ extension MainWindowController {
         searchField.target = self
         searchField.action = #selector(refreshLogDisplay)
         searchField.translatesAutoresizingMaskIntoConstraints = false
-        searchField.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        searchField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
         NotificationCenter.default.addObserver(
             self, selector: #selector(refreshLogDisplay),
             name: NSControl.textDidChangeNotification, object: searchField

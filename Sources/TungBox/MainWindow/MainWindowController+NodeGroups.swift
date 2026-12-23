@@ -176,7 +176,7 @@ extension MainWindowController {
         nameField.stringValue = existing?.name ?? ""
         nameField.placeholderString = "例如 美国 / 日本 / AI 专用"
         nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let matchModeControl = MD3SegmentedControl()
         matchModeControl.items = ["关键词 / 正则", "手动勾选"]
@@ -198,7 +198,7 @@ extension MainWindowController {
         keywordsField.stringValue = existing.map { formatStoredPatterns($0.keywords, $0.useRegex) } ?? ""
         keywordsField.placeholderString = "美国, US 或 (HK|香港)(?!.*倍率)"
         keywordsField.translatesAutoresizingMaskIntoConstraints = false
-        keywordsField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        keywordsField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
         keywordsField.target = self
         keywordsField.action = #selector(customNodeGroupKeywordsChanged)
 
@@ -206,7 +206,7 @@ extension MainWindowController {
         excludeField.stringValue = existing.map { formatStoredPatterns($0.excludeKeywords, $0.useRegex) } ?? ""
         excludeField.placeholderString = "倍率, 家宽 或 (倍率|官网)"
         excludeField.translatesAutoresizingMaskIntoConstraints = false
-        excludeField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        excludeField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
         excludeField.target = self
         excludeField.action = #selector(customNodeGroupKeywordsChanged)
 
