@@ -216,8 +216,11 @@ extension MainWindowController {
         setupRuleSetURLFields()
         let fieldWidth: CGFloat = 460
         for field in [ruleSetPrivateURLField, ruleSetCNURLField, ruleSetGeoIPCNURLField, ruleSetGeolocationNotCNURLField] {
+            field.isEditable = true
+            field.isSelectable = true
+            field.isEnabled = true
             field.translatesAutoresizingMaskIntoConstraints = false
-            field.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            field.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
             field.widthAnchor.constraint(equalToConstant: fieldWidth).isActive = true
         }
 
@@ -227,7 +230,10 @@ extension MainWindowController {
         let notCNRow = settingsRow(icon: "globe.americas", title: "geosite-geolocation-!cn", subtitle: "非中国大陆域名集", trailing: ruleSetGeolocationNotCNURLField)
 
         let saveRuleSetButton = settingsButton(title: "保存规则集地址", action: #selector(saveRuleSetURLsClicked))
-        let saveRow = NSStackView(views: [saveRuleSetButton])
+        let saveSpacer = NSView()
+        saveSpacer.translatesAutoresizingMaskIntoConstraints = false
+        saveSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let saveRow = NSStackView(views: [saveRuleSetButton, saveSpacer])
         saveRow.orientation = .horizontal
         saveRow.alignment = .centerY
         saveRow.translatesAutoresizingMaskIntoConstraints = false
@@ -243,7 +249,7 @@ extension MainWindowController {
             settingsGroupedCard(
                 title: "规则集地址",
                 rows: [privateRow, cnRow, geoipRow, notCNRow, saveRow],
-                footer: "修改地址后，刷新订阅即可将新地址应用到配置；留空时优先使用订阅地址。"
+                footer: "留空时优先使用订阅地址（输入框内灰字为内置默认地址）；自定义后点击「保存规则集地址」，刷新订阅即可生效。"
             ),
             settingsPanel(title: "规则集缓存", views: [cacheButtonGrid])
         ])
@@ -681,7 +687,6 @@ extension MainWindowController {
             field.stringValue = TungBoxConfig.ruleSetURLOverride(for: tag)
             field.placeholderString = TungBoxConfig.defaultRuleSetURLs[tag]
             field.translatesAutoresizingMaskIntoConstraints = false
-            field.heightAnchor.constraint(equalToConstant: 36).isActive = true
         }
     }
 
