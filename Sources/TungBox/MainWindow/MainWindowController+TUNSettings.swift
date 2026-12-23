@@ -69,7 +69,8 @@ extension MainWindowController {
         routeBlock.alignment = .leading
         routeBlock.spacing = 8
         routeBlock.translatesAutoresizingMaskIntoConstraints = false
-        routeScroll.widthAnchor.constraint(equalTo: routeBlock.widthAnchor).isActive = true
+        routeScroll.leadingAnchor.constraint(equalTo: routeBlock.leadingAnchor).isActive = true
+        routeScroll.trailingAnchor.constraint(equalTo: routeBlock.trailingAnchor).isActive = true
 
         // -------- 高级 --------
         tunEINCheckbox.title = ""
@@ -143,22 +144,40 @@ extension MainWindowController {
 
     // MARK: - 多行文本宿主（跟 DNS 那边一份独立实现，私有命名避免重复）
 
-    private func makeTunMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat) -> NSScrollView {
+    private func makeTunMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 12
+        container.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+        container.layer?.borderWidth = 1
+        container.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.4).cgColor
+        container.layer?.masksToBounds = true
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.heightAnchor.constraint(equalToConstant: height).isActive = true
+
         let scroll = MD3ScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
         scroll.borderType = .noBorder
-        scroll.wantsLayer = true
-        scroll.layer?.cornerRadius = 12
-        scroll.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
-        scroll.layer?.masksToBounds = true
-        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        container.addSubview(scroll)
+
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: container.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
 
         textView.isRichText = false
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.isEditable = true
         textView.isSelectable = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
         textView.textContainerInset = NSSize(width: 10, height: 8)
         textView.textColor = MD3.onSurface
         textView.insertionPointColor = MD3.primary
@@ -166,13 +185,14 @@ extension MainWindowController {
         textView.drawsBackground = false
         textView.string = initial
         textView.delegate = self
-        registerThemeObserver { [weak scroll, weak textView] in
-            scroll?.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+        registerThemeObserver { [weak container, weak textView] in
+            container?.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+            container?.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.4).cgColor
             textView?.textColor = MD3.onSurface
             textView?.insertionPointColor = MD3.primary
         }
         scroll.documentView = textView
-        return scroll
+        return container
     }
 
     // MARK: - 控件事件（仅在值真改后保存 + 防抖应用）

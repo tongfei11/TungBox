@@ -424,7 +424,7 @@ extension MainWindowController {
         let stack = NSStackView(views: arranged)
         stack.orientation = .vertical
         stack.spacing = 6
-        stack.alignment = .width
+        stack.alignment = .leading
         stack.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(stack)
 
@@ -434,6 +434,10 @@ extension MainWindowController {
             stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
             stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -10)
         ])
+        for item in arranged {
+            item.leadingAnchor.constraint(equalTo: stack.leadingAnchor).isActive = true
+            item.trailingAnchor.constraint(equalTo: stack.trailingAnchor).isActive = true
+        }
 
         section.addSubview(header)
         section.addSubview(panel)

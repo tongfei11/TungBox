@@ -96,7 +96,8 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         excludesBlock.alignment = .leading
         excludesBlock.spacing = 8
         excludesBlock.translatesAutoresizingMaskIntoConstraints = false
-        excludesScroll.widthAnchor.constraint(equalTo: excludesBlock.widthAnchor).isActive = true
+        excludesScroll.leadingAnchor.constraint(equalTo: excludesBlock.leadingAnchor).isActive = true
+        excludesScroll.trailingAnchor.constraint(equalTo: excludesBlock.trailingAnchor).isActive = true
 
         // -------- Hosts（两个子区独立，互不依赖）--------
         let hostsCustomTitle = settingsLabel("自定义 hosts")
@@ -112,7 +113,8 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         customHostsBlock.alignment = .leading
         customHostsBlock.spacing = 6
         customHostsBlock.translatesAutoresizingMaskIntoConstraints = false
-        customHostsScroll.widthAnchor.constraint(equalTo: customHostsBlock.widthAnchor).isActive = true
+        customHostsScroll.leadingAnchor.constraint(equalTo: customHostsBlock.leadingAnchor).isActive = true
+        customHostsScroll.trailingAnchor.constraint(equalTo: customHostsBlock.trailingAnchor).isActive = true
 
         dnsReadSystemHostsCheckbox.title = ""
         dnsReadSystemHostsCheckbox.target = self
@@ -154,22 +156,40 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
 
     // MARK: - 多行文本编辑器宿主
 
-    private func makeMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat, placeholder: String? = nil) -> NSScrollView {
+    private func makeMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat, placeholder: String? = nil) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 12
+        container.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+        container.layer?.borderWidth = 1
+        container.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.4).cgColor
+        container.layer?.masksToBounds = true
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.heightAnchor.constraint(equalToConstant: height).isActive = true
+
         let scroll = MD3ScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
         scroll.borderType = .noBorder
-        scroll.wantsLayer = true
-        scroll.layer?.cornerRadius = 12
-        scroll.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
-        scroll.layer?.masksToBounds = true
-        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        container.addSubview(scroll)
+
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: container.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
 
         textView.isRichText = false
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.isEditable = true
         textView.isSelectable = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
+        textView.textContainer?.widthTracksTextView = true
         textView.textContainerInset = NSSize(width: 10, height: 8)
         textView.textColor = MD3.onSurface
         textView.insertionPointColor = MD3.primary
@@ -177,14 +197,15 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         textView.drawsBackground = false
         textView.string = initial
         textView.delegate = self
-        registerThemeObserver { [weak scroll, weak textView] in
-            scroll?.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+        registerThemeObserver { [weak container, weak textView] in
+            container?.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+            container?.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.4).cgColor
             textView?.textColor = MD3.onSurface
             textView?.insertionPointColor = MD3.primary
         }
         scroll.documentView = textView
         _ = placeholder
-        return scroll
+        return container
     }
 
     // MARK: - 控件事件（即时保存 + 触发应用）
