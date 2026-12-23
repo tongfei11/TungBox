@@ -116,7 +116,7 @@ extension MainWindowController {
 
             buttons.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
             buttons.centerYAnchor.constraint(equalTo: headerStack.centerYAnchor),
-            buttons.heightAnchor.constraint(equalToConstant: 36),
+            buttons.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight),
 
             scroll.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),

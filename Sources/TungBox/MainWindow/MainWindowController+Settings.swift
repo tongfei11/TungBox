@@ -214,28 +214,37 @@ extension MainWindowController {
 
     func makeSettingsRuleSetPage() -> NSView {
         setupRuleSetURLFields()
-        let ruleSetForm = NSGridView(views: [
-            [settingsLabel("geosite-private"), ruleSetPrivateURLField],
-            [settingsLabel("geosite-cn"), ruleSetCNURLField],
-            [settingsLabel("geoip-cn"), ruleSetGeoIPCNURLField],
-            [settingsLabel("geosite-geolocation-!cn"), ruleSetGeolocationNotCNURLField]
-        ])
-        ruleSetForm.translatesAutoresizingMaskIntoConstraints = false
-        ruleSetForm.column(at: 0).xPlacement = .trailing
-        ruleSetForm.column(at: 1).width = 480
-        ruleSetForm.rowSpacing = 10
-        ruleSetForm.columnSpacing = 10
+        let fieldWidth: CGFloat = 460
+        for field in [ruleSetPrivateURLField, ruleSetCNURLField, ruleSetGeoIPCNURLField, ruleSetGeolocationNotCNURLField] {
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            field.widthAnchor.constraint(equalToConstant: fieldWidth).isActive = true
+        }
+
+        let privateRow = settingsRow(icon: "lock.rectangle", title: "geosite-private", subtitle: "局域网与私有域名集", trailing: ruleSetPrivateURLField)
+        let cnRow = settingsRow(icon: "globe.asia.australia", title: "geosite-cn", subtitle: "中国大陆域名集", trailing: ruleSetCNURLField)
+        let geoipRow = settingsRow(icon: "mappin.and.ellipse", title: "geoip-cn", subtitle: "中国大陆 IP 段规则集", trailing: ruleSetGeoIPCNURLField)
+        let notCNRow = settingsRow(icon: "globe.americas", title: "geosite-geolocation-!cn", subtitle: "非中国大陆域名集", trailing: ruleSetGeolocationNotCNURLField)
+
         let saveRuleSetButton = settingsButton(title: "保存规则集地址", action: #selector(saveRuleSetURLsClicked))
+        let saveRow = NSStackView(views: [saveRuleSetButton])
+        saveRow.orientation = .horizontal
+        saveRow.alignment = .centerY
+        saveRow.translatesAutoresizingMaskIntoConstraints = false
+
         let refreshRuleSetsButton = settingsButton(title: "刷新规则集", action: #selector(refreshRuleSetsManuallyClicked), style: .filled)
         let clearRuleSetsButton = settingsButton(title: "清空规则集缓存", action: #selector(clearRuleSetCacheClicked), style: .outlined)
         let cacheButtonGrid = settingsButtonGrid([
             refreshRuleSetsButton,
             clearRuleSetsButton
         ])
-        let addressHint = settingsLabel("修改地址后，刷新订阅即可将新地址应用到配置。留空时优先使用订阅地址。")
 
         return settingsPageStack([
-            settingsPanel(title: "规则集地址", views: [ruleSetForm, addressHint, saveRuleSetButton]),
+            settingsGroupedCard(
+                title: "规则集地址",
+                rows: [privateRow, cnRow, geoipRow, notCNRow, saveRow],
+                footer: "修改地址后，刷新订阅即可将新地址应用到配置；留空时优先使用订阅地址。"
+            ),
             settingsPanel(title: "规则集缓存", views: [cacheButtonGrid])
         ])
     }

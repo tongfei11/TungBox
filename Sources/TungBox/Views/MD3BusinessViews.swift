@@ -978,19 +978,19 @@ final class MD3NodeTileView: NSView, MD3Themeable {
 
         NSLayoutConstraint.activate([
             nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 7),
             nameLabel.heightAnchor.constraint(equalToConstant: 15),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -6),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -8),
 
             subLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            subLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 4),
-            subLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            subLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            subLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 3),
+            subLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
+            subLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -8),
 
-            actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            actionButton.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
-            actionButton.heightAnchor.constraint(equalToConstant: 20),
-            actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 32)
+            actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            actionButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actionButton.heightAnchor.constraint(equalToConstant: 22),
+            actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 36)
         ])
 
         updateStyle()
