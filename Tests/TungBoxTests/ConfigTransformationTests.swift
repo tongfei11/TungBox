@@ -229,7 +229,36 @@ final class ConfigTransformationTests: XCTestCase {
         XCTAssertEqual(emptyOutbounds[0]["tag"] as? String, "direct")
         let rules = try XCTUnwrap((empty["route"] as? [String: Any])?["rules"] as? [[String: Any]])
         XCTAssertEqual(rules[3]["outbound"] as? String, "snapshot-node")
-        XCTAssertEqual(((empty["experimental"] as? [String: Any])?["clash_api"] as? [String: Any])?["external_controller"] as? String, "127.0.0.1:9090")
+        XCTAssertEqual(((empty["experimental"] as? [String: Any])?["clash_api"] as? [String: Any])?["external_controller"] as? String, TungBoxConfig.clashAPIListen)
+    }
+
+    func testMigrateLegacyDefaultPortsUpgradesStandardPortsOnly() throws {
+        let legacy: [String: Any] = [
+            "inbounds": [
+                ["type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7890]
+            ],
+            "experimental": [
+                "clash_api": ["external_controller": "127.0.0.1:9090", "default_mode": "Rule"]
+            ]
+        ]
+        let migrated = ProxyModeConfig.migrateLegacyDefaultPorts(in: legacy)
+        XCTAssertTrue(migrated.changed)
+        let inbounds = try XCTUnwrap(migrated.config["inbounds"] as? [[String: Any]])
+        XCTAssertEqual(inbounds.first?["listen_port"] as? Int, TungBoxConfig.mixedPort)
+        let api = try XCTUnwrap((migrated.config["experimental"] as? [String: Any])?["clash_api"] as? [String: Any])
+        XCTAssertEqual(api["external_controller"] as? String, TungBoxConfig.clashAPIListen)
+
+        // Custom non-legacy ports are left untouched.
+        let custom: [String: Any] = [
+            "inbounds": [
+                ["type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 28888]
+            ],
+            "experimental": [
+                "clash_api": ["external_controller": "127.0.0.1:29090", "default_mode": "Rule"]
+            ]
+        ]
+        let untouched = ProxyModeConfig.migrateLegacyDefaultPorts(in: custom)
+        XCTAssertFalse(untouched.changed)
     }
 
     func testPreferredProxyTagRetainsSelectorURLTestAndSnapshotPriority() {

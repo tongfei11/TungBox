@@ -6,6 +6,8 @@ extension MainWindowController {
     /// 返回 4 个 TUN 配置 panel + 重置按钮。由 makeSettingsTunPage() 拼接到「服务管理」
     /// panel 后面，共用同一个滚动页面。
     func makeTunConfigPanels() -> [NSView] {
+        let controlWidth: CGFloat = 340
+
         // -------- 协议栈 --------
         tunStackPopup.removeAllItems()
         for s in TUNConfig.Stack.allCases {
@@ -17,69 +19,76 @@ extension MainWindowController {
         tunStackPopup.target = self
         tunStackPopup.action = #selector(tunStackChanged(_:))
         tunStackPopup.translatesAutoresizingMaskIntoConstraints = false
-        tunStackPopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        tunStackPopup.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        tunStackPopup.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        tunStackPopup.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
 
-        let stackRow = NSStackView(views: [settingsLabel("协议栈"), tunStackPopup])
-        stackRow.orientation = .horizontal
-        stackRow.spacing = 12
-        stackRow.alignment = .centerY
-        stackRow.translatesAutoresizingMaskIntoConstraints = false
-
-        let stackHint = tunHintLabel("System 最快但兼容性弱；GVisor 兼容最好略慢；Mixed = System TCP + GVisor UDP（默认）。")
+        let stackRow = settingsRow(
+            icon: "square.3.layers.3d",
+            title: "协议栈",
+            subtitle: "Mixed = System TCP + GVisor UDP（默认）",
+            trailing: tunStackPopup
+        )
 
         // -------- 网络参数 --------
         tunMTUField.stringValue = String(TUNConfig.mtu)
         tunMTUField.placeholderString = String(TUNConfig.defaultMTU)
         tunMTUField.translatesAutoresizingMaskIntoConstraints = false
-        tunMTUField.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        tunMTUField.widthAnchor.constraint(equalToConstant: 160).isActive = true
+        tunMTUField.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        tunMTUField.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
         tunMTUField.target = self
         tunMTUField.action = #selector(tunMTUCommitted(_:))
         tunMTUField.delegate = self
 
-        let mtuRow = NSStackView(views: [settingsLabel("MTU"), tunMTUField])
-        mtuRow.orientation = .horizontal
-        mtuRow.spacing = 12
-        mtuRow.alignment = .centerY
-        mtuRow.translatesAutoresizingMaskIntoConstraints = false
+        let mtuRow = settingsRow(
+            icon: "gauge.with.dots.needle.67percent",
+            title: "MTU",
+            subtitle: "默认 9000；卡顿或 PPPoE / 热点环境可改 1500",
+            trailing: tunMTUField
+        )
 
-        let mtuHint = tunHintLabel("默认 9000（高吞吐）。卡顿 / 部分 PPPoE 或移动热点环境可改 1500。")
-
+        tunStrictRouteCheckbox.title = ""
         tunStrictRouteCheckbox.target = self
         tunStrictRouteCheckbox.action = #selector(tunStrictRouteToggled(_:))
         tunStrictRouteCheckbox.state = TUNConfig.strictRoute ? .on : .off
-        let strictRow = settingsToggleRow(
+        let strictRow = settingsRow(
+            icon: "lock.shield",
             title: "严格路由",
-            hint: "防泄漏更严格，但会阻止外部访问局域网服务。",
-            checkbox: tunStrictRouteCheckbox
+            subtitle: "防泄漏更严格，但会阻止外部访问局域网服务",
+            trailing: tunStrictRouteCheckbox
         )
 
         // -------- 路由排除 --------
-        let routeExcludeLabel = settingsLabel("排除的 CIDR（每行一条；命中的目标地址绕过 TUN 直连）")
         let routeTextView = NSTextView()
         tunRouteExcludeTextView = routeTextView
         let routeScroll = makeTunMultilineTextHost(textView: routeTextView,
                                                    initial: TUNConfig.routeExclude.joined(separator: "\n"),
-                                                   height: 130)
-
-        let routeHint = tunHintLabel("默认包含全部私有/链路本地/回环段。需要保留某条 VPN 段或局域网段直连时在这里追加。")
+                                                   height: 124,
+                                                   width: controlWidth)
+        let routeRow = settingsRow(
+            icon: "arrow.uturn.right",
+            title: "排除的 CIDR",
+            subtitle: "每行一条；命中的目标地址绕过 TUN 直连",
+            trailing: routeScroll,
+            alignTop: true
+        )
 
         // -------- 高级 --------
+        tunEINCheckbox.title = ""
         tunEINCheckbox.target = self
         tunEINCheckbox.action = #selector(tunEINToggled(_:))
         tunEINCheckbox.state = TUNConfig.endpointIndependentNAT ? .on : .off
-        let einRow = settingsToggleRow(
+        let einRow = settingsRow(
+            icon: "gamecontroller",
             title: "端点独立 NAT",
-            hint: "对 P2P / 游戏 / 语音通话更友好，对部分严格 NAT 类型的应用必需。",
-            checkbox: tunEINCheckbox
+            subtitle: "对 P2P / 游戏 / 语音通话更友好",
+            trailing: tunEINCheckbox
         )
 
         tunIncludeIfaceField.stringValue = TUNConfig.includeInterface.joined(separator: ", ")
         tunIncludeIfaceField.placeholderString = "留空 = 全部接口；例：en0, en1"
         tunIncludeIfaceField.translatesAutoresizingMaskIntoConstraints = false
-        tunIncludeIfaceField.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        tunIncludeIfaceField.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        tunIncludeIfaceField.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        tunIncludeIfaceField.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
         tunIncludeIfaceField.target = self
         tunIncludeIfaceField.action = #selector(tunIncludeIfaceCommitted(_:))
         tunIncludeIfaceField.delegate = self
@@ -87,23 +96,24 @@ extension MainWindowController {
         tunExcludeIfaceField.stringValue = TUNConfig.excludeInterface.joined(separator: ", ")
         tunExcludeIfaceField.placeholderString = "例：awdl0, llw0"
         tunExcludeIfaceField.translatesAutoresizingMaskIntoConstraints = false
-        tunExcludeIfaceField.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        tunExcludeIfaceField.widthAnchor.constraint(equalToConstant: 360).isActive = true
+        tunExcludeIfaceField.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        tunExcludeIfaceField.widthAnchor.constraint(equalToConstant: controlWidth).isActive = true
         tunExcludeIfaceField.target = self
         tunExcludeIfaceField.action = #selector(tunExcludeIfaceCommitted(_:))
         tunExcludeIfaceField.delegate = self
 
-        let advForm = NSGridView(views: [
-            [settingsLabel("包含接口"), tunIncludeIfaceField],
-            [settingsLabel("排除接口"), tunExcludeIfaceField]
-        ])
-        advForm.translatesAutoresizingMaskIntoConstraints = false
-        advForm.column(at: 0).xPlacement = .trailing
-        advForm.column(at: 1).width = 560
-        advForm.rowSpacing = 10
-        advForm.columnSpacing = 10
-
-        let advHint = tunHintLabel("多网卡场景：只让指定物理网卡的流量进 TUN（包含），或强制某些虚拟接口绕过（排除）。普通用户不用动。")
+        let includeIfaceRow = settingsRow(
+            icon: "cable.connector",
+            title: "包含接口",
+            subtitle: "仅让指定物理网卡流量进入 TUN",
+            trailing: tunIncludeIfaceField
+        )
+        let excludeIfaceRow = settingsRow(
+            icon: "nosign",
+            title: "排除接口",
+            subtitle: "强制指定虚拟接口绕过 TUN",
+            trailing: tunExcludeIfaceField
+        )
 
         let resetButton = settingsButton(title: "重置为默认值", action: #selector(tunSettingsResetClicked), style: .outlined)
         let resetRow = NSStackView(views: [resetButton])
@@ -113,40 +123,77 @@ extension MainWindowController {
         resetRow.translatesAutoresizingMaskIntoConstraints = false
 
         return [
-            settingsPanel(title: "协议栈", views: [stackRow, stackHint]),
-            settingsPanel(title: "网络参数", views: [mtuRow, mtuHint, settingsDivider(), strictRow]),
-            settingsPanel(title: "路由排除", views: [routeExcludeLabel, routeScroll, routeHint]),
-            settingsPanel(title: "高级", views: [einRow, settingsDivider(), advForm, advHint]),
+            settingsGroupedCard(
+                title: "网络与协议栈",
+                rows: [stackRow, mtuRow, strictRow],
+                footer: "System 最快但兼容性弱；GVisor 兼容最好略慢；Mixed 为推荐默认项。"
+            ),
+            settingsGroupedCard(
+                title: "路由排除",
+                rows: [routeRow],
+                footer: "默认包含全部私有/链路本地/回环段。需要保留某条 VPN 或局域网段直连时在此追加。"
+            ),
+            settingsGroupedCard(
+                title: "高级",
+                rows: [einRow, includeIfaceRow, excludeIfaceRow],
+                footer: "多网卡场景可按接口精细过滤，普通用户无需修改。"
+            ),
             resetRow
         ]
     }
 
     // MARK: - 多行文本宿主（跟 DNS 那边一份独立实现，私有命名避免重复）
 
-    private func makeTunMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat) -> NSScrollView {
-        let scroll = NSScrollView()
+    private func makeTunMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat, width: CGFloat) -> NSView {
+        let container = NSView()
+        container.wantsLayer = true
+        container.layer?.cornerRadius = 10
+        container.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+        container.layer?.borderWidth = 1
+        container.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.35).cgColor
+        container.layer?.masksToBounds = true
+        container.translatesAutoresizingMaskIntoConstraints = false
+        container.heightAnchor.constraint(equalToConstant: height).isActive = true
+        container.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        let scroll = MD3ScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
         scroll.hasVerticalScroller = true
-        scroll.borderType = .lineBorder
-        scroll.heightAnchor.constraint(equalToConstant: height).isActive = true
-        scroll.widthAnchor.constraint(equalToConstant: 560).isActive = true
+        scroll.borderType = .noBorder
+        scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
+        container.addSubview(scroll)
+
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: container.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: container.bottomAnchor)
+        ])
 
         textView.isRichText = false
         textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         textView.isEditable = true
         textView.isSelectable = true
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
-        textView.textContainerInset = NSSize(width: 6, height: 6)
+        textView.textContainer?.widthTracksTextView = true
+        textView.textContainerInset = NSSize(width: 9, height: 8)
         textView.textColor = MD3.onSurface
-        textView.backgroundColor = MD3.surface
+        textView.insertionPointColor = MD3.primary
+        textView.backgroundColor = .clear
+        textView.drawsBackground = false
         textView.string = initial
         textView.delegate = self
-        registerThemeObserver { [weak textView] in
+        registerThemeObserver { [weak container, weak textView] in
+            container?.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+            container?.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.4).cgColor
             textView?.textColor = MD3.onSurface
-            textView?.backgroundColor = MD3.surface
+            textView?.insertionPointColor = MD3.primary
         }
         scroll.documentView = textView
-        return scroll
+        return container
     }
 
     // MARK: - 控件事件（仅在值真改后保存 + 防抖应用）

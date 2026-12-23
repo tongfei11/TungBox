@@ -4,7 +4,6 @@ import Foundation
 /// 外观页面、配色方案、深浅色主题与状态栏图标样式。
 extension MainWindowController {
     func makeSettingsAppearancePage() -> NSView {
-        let trayIconStyleLabel = settingsLabel("图标样式")
         trayIconStylePopup.removeAllItems()
         let trayIconStyles: [TrayIconStyle] = [.iconOnly, .iconAndSpeed, .speedOnly]
         for style in trayIconStyles {
@@ -14,18 +13,26 @@ extension MainWindowController {
         trayIconStylePopup.target = self
         trayIconStylePopup.action = #selector(trayIconStyleChanged(_:))
         trayIconStylePopup.translatesAutoresizingMaskIntoConstraints = false
-        trayIconStylePopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
-        trayIconStylePopup.widthAnchor.constraint(equalToConstant: 190).isActive = true
+        trayIconStylePopup.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        trayIconStylePopup.widthAnchor.constraint(equalToConstant: 180).isActive = true
 
-        let trayIconStyleRow = NSStackView(views: [trayIconStyleLabel, trayIconStylePopup])
-        trayIconStyleRow.orientation = .horizontal
-        trayIconStyleRow.alignment = .centerY
-        trayIconStyleRow.spacing = 12
-        trayIconStyleRow.translatesAutoresizingMaskIntoConstraints = false
+        let trayIconStyleRow = settingsRow(
+            icon: "menubar.rectangle",
+            title: "图标样式",
+            subtitle: "设置顶部菜单栏显示图标与实时网速的方式",
+            trailing: trayIconStylePopup
+        )
 
-        let statusBarPanel = settingsPanel(title: "状态栏", views: [trayIconStyleRow])
+        let statusBarPanel = settingsGroupedCard(title: "状态栏", rows: [trayIconStyleRow])
 
         let themeButton = settingsButton(title: "切换深浅色", action: #selector(toggleThemeClicked), style: .tonal)
+        let themeRow = settingsRow(
+            icon: "circle.lefthalf.filled",
+            title: "深浅色模式",
+            subtitle: "在浅色与深色主题之间即时切换",
+            trailing: themeButton
+        )
+
         colorSchemeRows = (0..<MD3.colorSchemes.count).map { index in
             let row = MD3ColorSchemeRow(index: index)
             row.translatesAutoresizingMaskIntoConstraints = false
@@ -61,13 +68,12 @@ extension MainWindowController {
 
         let columnsStack = NSStackView(views: [leftStack, rightStack])
         columnsStack.orientation = .horizontal
-        columnsStack.spacing = 40
+        columnsStack.spacing = 32
         columnsStack.distribution = .fillEqually
         columnsStack.alignment = .top
         columnsStack.translatesAutoresizingMaskIntoConstraints = false
-        columnsStack.widthAnchor.constraint(equalToConstant: 640).isActive = true
 
-        let appearancePanel = settingsPanel(title: "外观", views: [themeButton, columnsStack])
+        let appearancePanel = settingsGroupedCard(title: "外观与配色", rows: [themeRow, columnsStack])
 
         return settingsPageStack([statusBarPanel, appearancePanel])
     }

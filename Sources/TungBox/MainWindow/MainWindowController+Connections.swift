@@ -49,26 +49,23 @@ extension MainWindowController {
             object: filterField
         )
 
-        let refreshButton = MD3Button()
-        refreshButton.title = "刷新"
-        refreshButton.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
-        refreshButton.style = .filled
-        refreshButton.target = self
-        refreshButton.action = #selector(refreshConnectionsClicked)
-        refreshButton.translatesAutoresizingMaskIntoConstraints = false
-        refreshButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let refreshButton = MD3Button.makeIconButton(
+            symbol: "arrow.clockwise",
+            tooltip: "刷新连接",
+            style: .iconPrimary,
+            target: self,
+            action: #selector(refreshConnectionsClicked)
+        )
 
-        let closeButton = MD3Button()
-        closeButton.title = "关闭全部"
-        closeButton.image = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: nil)
-        closeButton.style = .destructive
-        closeButton.target = self
-        closeButton.action = #selector(closeAllConnectionsClicked)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let closeButton = MD3Button.makeIconButton(
+            symbol: "xmark",
+            tooltip: "关闭全部连接",
+            style: .iconDestructive,
+            target: self,
+            action: #selector(closeAllConnectionsClicked)
+        )
 
         let buttons = NSStackView(views: [refreshButton, closeButton])
-        ConsoleControlLayout.equalizeActionWidths([refreshButton, closeButton])
         buttons.orientation = .horizontal
         buttons.spacing = 10
         buttons.translatesAutoresizingMaskIntoConstraints = false
@@ -78,7 +75,7 @@ extension MainWindowController {
         toolbar.spacing = 12
         toolbar.alignment = .centerY
         toolbar.translatesAutoresizingMaskIntoConstraints = false
-        filterField.widthAnchor.constraint(equalTo: toolbar.widthAnchor, multiplier: 0.58).isActive = true
+        filterField.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         let panel = MD3Panel()
         panel.type = .filled
@@ -279,7 +276,7 @@ extension MainWindowController {
         // 同时拉用户代理(9090) 和 TUN 守护进程(9091) 的 connections + totals。
         // 流量累计走 totals 路径，包含 UDP/IPv6/已关闭短连接。
         let extraPorts: [Int] = isTunRuntimeRunning() ? [TungBoxConfig.tunDaemonClashPort] : []
-        let allPorts: [Int] = [9090] + extraPorts
+        let allPorts: [Int] = [TungBoxConfig.userClashAPIPort] + extraPorts
         Task { [self] in
             defer {
                 Task { @MainActor [weak self] in
@@ -426,9 +423,10 @@ extension MainWindowController {
         let conn = conns[row]
         let connectionPort: Int?
         let connectionID: String
-        if conn.id.hasPrefix("p9091:") {
+        let tunPrefix = TungBoxConfig.tunDaemonConnectionPrefix
+        if conn.id.hasPrefix(tunPrefix) {
             connectionPort = TungBoxConfig.tunDaemonClashPort
-            connectionID = String(conn.id.dropFirst("p9091:".count))
+            connectionID = String(conn.id.dropFirst(tunPrefix.count))
         } else {
             connectionPort = nil
             connectionID = conn.id

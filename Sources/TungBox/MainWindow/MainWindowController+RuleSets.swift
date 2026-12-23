@@ -397,6 +397,11 @@ extension MainWindowController {
         popup.addItems(withTitles: ["DIRECT", "REJECT"])
         popup.menu?.addItem(NSMenuItem.separator())
         popup.addItems(withTitles: ["Proxy", "AUTO"])
+        let groupTags = activeCustomNodeGroupTags()
+        if !groupTags.isEmpty {
+            popup.menu?.addItem(NSMenuItem.separator())
+            popup.addItems(withTitles: groupTags)
+        }
         let nodeTags = nodes.map(\.tag).filter { !$0.isEmpty }
         if !nodeTags.isEmpty {
             popup.menu?.addItem(NSMenuItem.separator())
@@ -419,11 +424,11 @@ extension MainWindowController {
         nameField.stringValue = existing?.name ?? ""
         nameField.placeholderString = "如 AI"
         nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let outboundPopup = MD3PopUpButton()
         outboundPopup.translatesAutoresizingMaskIntoConstraints = false
-        outboundPopup.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        outboundPopup.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
         fillRuleSetOutboundPopup(outboundPopup, selected: existing?.outbound)
 
         // Multi-line rules editor.

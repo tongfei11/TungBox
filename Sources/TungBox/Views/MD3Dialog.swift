@@ -78,13 +78,14 @@ final class MD3Dialog: NSView, MD3Themeable {
         // Shadow for elevation 3
         card.shadow = NSShadow()
         card.layer?.shadowColor = NSColor.black.cgColor
-        card.layer?.shadowOpacity = 0.24
-        card.layer?.shadowOffset = CGSize(width: 0, height: -4)
-        card.layer?.shadowRadius = 16
+        card.layer?.shadowOpacity = MD3.isDark ? 0.45 : 0.16
+        card.layer?.shadowOffset = CGSize(width: 0, height: -8)
+        card.layer?.shadowRadius = 28
 
-        // Title
+        // Title (centered, crisp MD3 Expressive desktop dialog style)
         titleLabel.stringValue = title
-        titleLabel.font = .systemFont(ofSize: 22, weight: .regular)
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.alignment = .center
         titleLabel.isBezeled = false
         titleLabel.drawsBackground = false
         titleLabel.isEditable = false
@@ -94,7 +95,8 @@ final class MD3Dialog: NSView, MD3Themeable {
 
         // Message (Body)
         messageLabel.stringValue = message
-        messageLabel.font = .systemFont(ofSize: 14)
+        messageLabel.font = .systemFont(ofSize: 13.5)
+        messageLabel.alignment = customView == nil ? .center : .left
         messageLabel.lineBreakMode = .byWordWrapping
         messageLabel.cell?.wraps = true
         messageLabel.isBezeled = false
@@ -122,13 +124,13 @@ final class MD3Dialog: NSView, MD3Themeable {
             }
         }
 
-        // Action Buttons
+        // Action Buttons (full-width equal pill buttons matching FlClash / MD3 Expressive)
         cancelButton.title = cancelTitle
-        cancelButton.style = .text
+        cancelButton.style = .tonal
         cancelButton.target = self
         cancelButton.action = #selector(cancelClicked)
         cancelButton.translatesAutoresizingMaskIntoConstraints = false
-        cancelButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        cancelButton.heightAnchor.constraint(equalToConstant: 40).isActive = true
         if cancelTitle.isEmpty {
             cancelButton.isHidden = true
         }
@@ -138,12 +140,15 @@ final class MD3Dialog: NSView, MD3Themeable {
         confirmButton.target = self
         confirmButton.action = #selector(confirmClicked)
         confirmButton.translatesAutoresizingMaskIntoConstraints = false
-        confirmButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        confirmButton.heightAnchor.constraint(equalToConstant: 40).isActive = true
 
         buttonStack.orientation = .horizontal
-        buttonStack.spacing = 8
+        buttonStack.spacing = 12
+        buttonStack.distribution = .fillEqually
         buttonStack.alignment = .centerY
-        buttonStack.addArrangedSubview(cancelButton)
+        if !cancelTitle.isEmpty {
+            buttonStack.addArrangedSubview(cancelButton)
+        }
         buttonStack.addArrangedSubview(confirmButton)
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(buttonStack)
@@ -157,30 +162,31 @@ final class MD3Dialog: NSView, MD3Themeable {
 
             card.centerXAnchor.constraint(equalTo: centerXAnchor),
             card.centerYAnchor.constraint(equalTo: centerYAnchor),
-            card.widthAnchor.constraint(equalToConstant: 480),
+            card.widthAnchor.constraint(equalToConstant: 460),
 
             titleLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
             titleLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
-            titleLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 24),
+            titleLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 22),
 
             messageLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
             messageLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
-            messageLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 16),
+            messageLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: message.isEmpty ? 0 : 12),
 
+            buttonStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
             buttonStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
-            buttonStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -24)
+            buttonStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -22)
         ]
 
         if customView != nil {
             constraints.append(contentsOf: [
                 contentViewContainer.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
                 contentViewContainer.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
-                contentViewContainer.topAnchor.constraint(equalTo: messageLabel.bottomAnchor, constant: 20),
+                contentViewContainer.topAnchor.constraint(equalTo: messageLabel.bottomAnchor, constant: message.isEmpty ? 16 : 16),
 
-                buttonStack.topAnchor.constraint(equalTo: contentViewContainer.bottomAnchor, constant: 24)
+                buttonStack.topAnchor.constraint(equalTo: contentViewContainer.bottomAnchor, constant: 20)
             ])
         } else {
-            constraints.append(buttonStack.topAnchor.constraint(equalTo: messageLabel.bottomAnchor, constant: 24))
+            constraints.append(buttonStack.topAnchor.constraint(equalTo: messageLabel.bottomAnchor, constant: 22))
         }
 
         NSLayoutConstraint.activate(constraints)
@@ -258,9 +264,20 @@ final class MD3Dialog: NSView, MD3Themeable {
 
     func present() {
         self.alphaValue = 0
+        card.wantsLayer = true
+        layoutSubtreeIfNeeded()
+        if let cardLayer = card.layer, cardLayer.bounds.width > 0, cardLayer.bounds.height > 0 {
+            MD3Motion.ensureCenteredAnchor(for: cardLayer)
+            let scale = CABasicAnimation(keyPath: "transform")
+            scale.fromValue = CATransform3DMakeScale(0.94, 0.94, 1)
+            scale.toValue = CATransform3DIdentity
+            scale.duration = 0.22
+            scale.timingFunction = MD3Motion.emphasizedDecelerate
+            cardLayer.add(scale, forKey: "md3DialogPresentScale")
+        }
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            context.duration = 0.22
+            context.timingFunction = MD3Motion.emphasizedDecelerate
             self.animator().alphaValue = 1
         }
     }
@@ -268,7 +285,7 @@ final class MD3Dialog: NSView, MD3Themeable {
     func dismiss() {
         isDismissed = true
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.15
+            context.duration = 0.16
             context.timingFunction = CAMediaTimingFunction(name: .easeIn)
             self.animator().alphaValue = 0
         } completionHandler: {
@@ -279,8 +296,11 @@ final class MD3Dialog: NSView, MD3Themeable {
     }
 
     func updateColors() {
-        scrimView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.4).cgColor
-        card.layer?.backgroundColor = MD3.surfaceContainer.cgColor
+        scrimView.layer?.backgroundColor = NSColor.black.withAlphaComponent(MD3.isDark ? 0.52 : 0.28).cgColor
+        card.layer?.backgroundColor = (MD3.isDark ? MD3.surfaceContainerHigh : MD3.surfaceContainerLow).cgColor
+        card.layer?.borderWidth = MD3.isDark ? 1.0 : 0
+        card.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.45).cgColor
+        card.layer?.shadowOpacity = MD3.isDark ? 0.45 : 0.16
         titleLabel.textColor = MD3.onSurface
         messageLabel.textColor = MD3.onSurfaceVariant
     }

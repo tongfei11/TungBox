@@ -30,7 +30,7 @@ final class MD3Panel: NSView, MD3Themeable {
 
     private func setup() {
         wantsLayer = true
-        layer?.cornerRadius = 16
+        layer?.cornerRadius = 22
     }
 
     override var wantsUpdateLayer: Bool { true }
@@ -40,35 +40,32 @@ final class MD3Panel: NSView, MD3Themeable {
 
         switch type {
         case .elevated:
-            layer.backgroundColor = MD3.surface.cgColor
-            layer.borderWidth = isSelected ? 1.5 : 1.0
-            layer.borderColor = isSelected ? MD3.primary.cgColor : MD3.outlineVariant.cgColor
-            if isSelected && MD3.isDark {
-                layer.shadowColor = MD3.primary.cgColor
-                layer.shadowOpacity = 0.25
-                layer.shadowRadius = 8
-                layer.shadowOffset = .zero
-            } else {
-                layer.shadowColor = NSColor.black.cgColor
-                layer.shadowOpacity = MD3.isDark ? 0.3 : 0.06
-                layer.shadowRadius = 6
-                layer.shadowOffset = CGSize(width: 0, height: -2)
-            }
+            layer.backgroundColor = (MD3.isDark ? MD3.surfaceContainerLow : MD3.surface).cgColor
+            layer.borderWidth = isSelected ? 1.5 : (MD3.isDark ? 0.8 : 0)
+            layer.borderColor = isSelected
+                ? MD3.primary.cgColor
+                : MD3.outlineVariant.withAlphaComponent(0.28).cgColor
+            layer.shadowColor = NSColor.black.cgColor
+            layer.shadowOpacity = MD3.isDark ? 0.30 : 0.08
+            layer.shadowRadius = MD3.isDark ? 10 : 16
+            layer.shadowOffset = CGSize(width: 0, height: -4)
         case .filled:
-            layer.backgroundColor = MD3.surfaceContainer.cgColor
-            layer.borderWidth = isSelected ? 1.5 : 0
-            layer.borderColor = isSelected ? MD3.primary.cgColor : NSColor.clear.cgColor
-            if isSelected && MD3.isDark {
-                layer.shadowColor = MD3.primary.cgColor
-                layer.shadowOpacity = 0.2
-                layer.shadowRadius = 6
-                layer.shadowOffset = .zero
+            layer.backgroundColor = (MD3.isDark ? MD3.surfaceContainer : MD3.surface).cgColor
+            layer.borderWidth = isSelected ? 1.5 : (MD3.isDark ? 0.5 : 0)
+            layer.borderColor = isSelected
+                ? MD3.primary.cgColor
+                : MD3.outlineVariant.withAlphaComponent(0.22).cgColor
+            if !MD3.isDark && !isSelected {
+                layer.shadowColor = NSColor.black.cgColor
+                layer.shadowOpacity = 0.065
+                layer.shadowRadius = 14
+                layer.shadowOffset = CGSize(width: 0, height: -3)
             } else {
                 layer.shadowOpacity = 0
             }
         case .outlined:
-            layer.backgroundColor = NSColor.clear.cgColor
-            layer.borderColor = (isSelected ? MD3.primary : MD3.outlineVariant).cgColor
+            layer.backgroundColor = MD3.surface.cgColor
+            layer.borderColor = (isSelected ? MD3.primary : MD3.outlineVariant.withAlphaComponent(0.55)).cgColor
             layer.borderWidth = isSelected ? 1.5 : 1.0
             layer.shadowOpacity = 0
         }
@@ -84,6 +81,7 @@ final class MD3SidebarItem: NSView, MD3Themeable {
     private let iconView = NSImageView()
     private let labelField = NSTextField(labelWithString: "")
     private let selectionPill = NSView()
+    private let activeIndicator = NSView()
     private let badgeDot = NSView()
 
     var hasBadge: Bool = false {
@@ -116,7 +114,10 @@ final class MD3SidebarItem: NSView, MD3Themeable {
     }
 
     private var isPressed = false {
-        didSet { updateState() }
+        didSet {
+            MD3Motion.animatePress(self, pressed: isPressed, scale: 0.97)
+            updateState()
+        }
     }
 
     private var iconLeadingConstraint: NSLayoutConstraint?
@@ -156,8 +157,13 @@ final class MD3SidebarItem: NSView, MD3Themeable {
         wantsLayer = true
 
         selectionPill.wantsLayer = true
-        selectionPill.layer?.cornerRadius = 20
+        selectionPill.layer?.cornerRadius = 12
         addSubview(selectionPill)
+
+        activeIndicator.wantsLayer = true
+        activeIndicator.layer?.cornerRadius = 1.5
+        activeIndicator.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(activeIndicator)
 
         iconView.translatesAutoresizingMaskIntoConstraints = false
         labelField.translatesAutoresizingMaskIntoConstraints = false
@@ -173,7 +179,7 @@ final class MD3SidebarItem: NSView, MD3Themeable {
         badgeDot.translatesAutoresizingMaskIntoConstraints = false
         badgeDot.isHidden = true
 
-        labelField.font = .systemFont(ofSize: 14, weight: .medium)
+        labelField.font = .systemFont(ofSize: 13.5, weight: .medium)
         labelField.textColor = MD3.onSurfaceVariant
 
         let leadingConstraint = iconView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16)
@@ -186,6 +192,11 @@ final class MD3SidebarItem: NSView, MD3Themeable {
             selectionPill.trailingAnchor.constraint(equalTo: trailingAnchor),
             selectionPill.topAnchor.constraint(equalTo: topAnchor),
             selectionPill.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            activeIndicator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 3),
+            activeIndicator.centerYAnchor.constraint(equalTo: centerYAnchor),
+            activeIndicator.widthAnchor.constraint(equalToConstant: 3),
+            activeIndicator.heightAnchor.constraint(equalToConstant: 16),
 
             leadingConstraint,
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -255,30 +266,58 @@ final class MD3SidebarItem: NSView, MD3Themeable {
         NSApplication.shared.sendAction(action, to: target, from: self)
     }
 
+    override func layout() {
+        super.layout()
+        selectionPill.layer?.cornerRadius = 12
+    }
+
+    override func resetCursorRects() {
+        guard !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    private func resolvedSymbolImage(selected: Bool) -> NSImage? {
+        guard !iconName.isEmpty else { return nil }
+        if selected && !iconName.hasSuffix(".fill"),
+           let filled = NSImage(systemSymbolName: "\(iconName).fill", accessibilityDescription: nil) {
+            return filled
+        }
+        return NSImage(systemSymbolName: iconName, accessibilityDescription: nil)
+    }
+
     private func updateState() {
         var pillBg = NSColor.clear
         var contentCol = MD3.onSurfaceVariant
 
         if isSelected {
-            pillBg = MD3.primaryContainer
-            contentCol = MD3.onPrimaryContainer
-            labelField.font = .systemFont(ofSize: 14, weight: .bold)
+            pillBg = MD3.isDark
+                ? MD3.secondaryContainer
+                : MD3.onSurface.withAlphaComponent(0.085)
+            contentCol = MD3.isDark ? MD3.onSecondaryContainer : MD3.onSurface
+            labelField.font = .systemFont(ofSize: 13.5, weight: .semibold)
         } else {
             pillBg = NSColor.clear
             contentCol = MD3.onSurfaceVariant
-            labelField.font = .systemFont(ofSize: 14, weight: .medium)
+            labelField.font = .systemFont(ofSize: 13.5, weight: .medium)
         }
 
+        let stateTint = isSelected ? contentCol : MD3.onSurface
         if isPressed {
-            pillBg = pillBg.mixed(with: contentCol, ratio: 0.16)
+            pillBg = pillBg.applyingMD3StateLayer(tint: stateTint, opacity: 0.12)
         } else if isHovered {
-            pillBg = pillBg.mixed(with: contentCol, ratio: 0.08)
+            pillBg = pillBg.applyingMD3StateLayer(tint: stateTint, opacity: 0.06)
         }
 
-        selectionPill.layer?.backgroundColor = pillBg.cgColor
+        MD3Motion.animateBackgroundColor(selectionPill.layer, to: pillBg.cgColor, duration: 0.16)
+
+        activeIndicator.layer?.backgroundColor = MD3.primary.cgColor
+        activeIndicator.isHidden = !isSelected
+        if isSelected {
+            MD3Motion.animatePopIn(activeIndicator, fromScale: 0.4)
+        }
 
         labelField.textColor = contentCol
-        if let img = iconView.image {
+        if let img = resolvedSymbolImage(selected: isSelected) ?? iconView.image {
             img.isTemplate = true
             iconView.image = img
             iconView.contentTintColor = contentCol
@@ -811,19 +850,20 @@ final class MD3ColorSchemeRow: NSView, MD3Themeable {
         radioInner.layer?.backgroundColor = MD3.primary.cgColor
 
         var pillBg = NSColor.clear
-        let contentCol = isSelected ? MD3.onPrimaryContainer : MD3.onSurface
+        let contentCol = isSelected ? MD3.onSecondaryContainer : MD3.onSurface
 
         if isSelected {
-            pillBg = MD3.primaryContainer
+            pillBg = MD3.secondaryContainer
         }
 
         if isPressed {
-            pillBg = pillBg.mixed(with: contentCol, ratio: 0.16)
+            pillBg = pillBg.applyingMD3StateLayer(tint: contentCol, opacity: 0.12)
         } else if isHovered {
-            pillBg = pillBg.mixed(with: contentCol, ratio: 0.08)
+            pillBg = pillBg.applyingMD3StateLayer(tint: contentCol, opacity: 0.08)
         }
 
         selectionPill.layer?.backgroundColor = pillBg.cgColor
+        nameLabel.textColor = contentCol
     }
 
     func themeChanged() {
@@ -856,6 +896,13 @@ final class MD3NodeTileView: NSView, MD3Themeable {
             updateStyle()
         }
     }
+
+    private var isHovered: Bool = false {
+        didSet {
+            updateStyle()
+        }
+    }
+    private var trackingArea: NSTrackingArea?
 
     var groupTag: String = ""
     var nodeTag: String = ""
@@ -893,7 +940,7 @@ final class MD3NodeTileView: NSView, MD3Themeable {
 
     private func setup() {
         wantsLayer = true
-        layer?.cornerRadius = 8
+        layer?.cornerRadius = 12
         layer?.borderWidth = 1
 
         nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
@@ -931,22 +978,46 @@ final class MD3NodeTileView: NSView, MD3Themeable {
 
         NSLayoutConstraint.activate([
             nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 6),
+            nameLabel.topAnchor.constraint(equalTo: topAnchor, constant: 7),
             nameLabel.heightAnchor.constraint(equalToConstant: 15),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -6),
+            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -8),
 
             subLabel.leadingAnchor.constraint(equalTo: nameLabel.leadingAnchor),
-            subLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 4),
-            subLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            subLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            subLabel.topAnchor.constraint(equalTo: nameLabel.bottomAnchor, constant: 3),
+            subLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
+            subLabel.trailingAnchor.constraint(lessThanOrEqualTo: actionButton.leadingAnchor, constant: -8),
 
-            actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            actionButton.centerYAnchor.constraint(equalTo: nameLabel.centerYAnchor),
-            actionButton.heightAnchor.constraint(equalToConstant: 20),
-            actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 32)
+            actionButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            actionButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actionButton.heightAnchor.constraint(equalToConstant: 22),
+            actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 36)
         ])
 
         updateStyle()
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        guard isInteractive, !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isInteractive, !isBlockedByMD3Dialog else { return }
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
     }
 
     func themeChanged() {
@@ -955,32 +1026,39 @@ final class MD3NodeTileView: NSView, MD3Themeable {
 
     private func updateStyle() {
         if isSelected && isInteractive {
-            layer?.backgroundColor = MD3.primaryContainer.cgColor
-            layer?.borderColor = MD3.primary.withAlphaComponent(0.6).cgColor
+            let bg = isHovered
+                ? MD3.primaryContainer.applyingMD3StateLayer(tint: MD3.onPrimaryContainer, opacity: 0.08)
+                : MD3.primaryContainer
+            layer?.backgroundColor = bg.cgColor
+            layer?.borderColor = MD3.primary.withAlphaComponent(0.75).cgColor
             layer?.borderWidth = 1.5
             nameLabel.textColor = MD3.onPrimaryContainer
-            nameLabel.font = .systemFont(ofSize: 12, weight: .bold)
-            subLabel.textColor = MD3.onPrimaryContainer.withAlphaComponent(0.7)
+            nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+            subLabel.textColor = MD3.onPrimaryContainer.withAlphaComponent(0.75)
         } else if isSelected {
-            layer?.backgroundColor = MD3.isDark 
-                ? MD3.primary.withAlphaComponent(0.12).cgColor 
+            layer?.backgroundColor = MD3.isDark
+                ? MD3.primary.withAlphaComponent(0.12).cgColor
                 : MD3.primaryContainer.withAlphaComponent(0.4).cgColor
-            layer?.borderColor = MD3.primary.cgColor
+            layer?.borderColor = MD3.primary.withAlphaComponent(0.85).cgColor
             layer?.borderWidth = 1.5
             nameLabel.textColor = MD3.onSurface
-            nameLabel.font = .systemFont(ofSize: 12, weight: .bold)
+            nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
             subLabel.textColor = MD3.onSurfaceVariant
         } else if !isInteractive {
-            layer?.backgroundColor = MD3.surfaceContainerLow.cgColor
-            layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.3).cgColor
-            layer?.borderWidth = 1
+            layer?.backgroundColor = (MD3.isDark ? MD3.surfaceContainerLow : MD3.surfaceContainer).cgColor
+            layer?.borderColor = NSColor.clear.cgColor
+            layer?.borderWidth = 0
             nameLabel.textColor = MD3.onSurfaceVariant.withAlphaComponent(0.6)
             nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
-            subLabel.textColor = MD3.onSurfaceVariant.withAlphaComponent(0.4)
+            subLabel.textColor = MD3.onSurfaceVariant.withAlphaComponent(0.45)
         } else {
-            layer?.backgroundColor = MD3.surfaceContainerLow.cgColor
-            layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.4).cgColor
-            layer?.borderWidth = 1
+            let baseBg = MD3.isDark ? MD3.surfaceContainer : MD3.surfaceContainer
+            let bg = isHovered ? baseBg.applyingMD3StateLayer(tint: MD3.primary, opacity: 0.08) : baseBg
+            layer?.backgroundColor = bg.cgColor
+            layer?.borderColor = (isHovered
+                ? MD3.primary.withAlphaComponent(0.35)
+                : NSColor.clear).cgColor
+            layer?.borderWidth = isHovered ? 1 : 0
             nameLabel.textColor = MD3.onSurface
             nameLabel.font = .systemFont(ofSize: 12, weight: .medium)
             subLabel.textColor = MD3.onSurfaceVariant
@@ -1022,17 +1100,11 @@ final class MD3NodeTileView: NSView, MD3Themeable {
         }
 
         if ms < 350 {
-            return (MD3.successContainer, MD3.onSuccessContainer)
+            return (MD3.successContainer.withAlphaComponent(isSelected ? 0.65 : 0.85), MD3.onSuccessContainer)
         } else if ms < 750 {
-            let bg = MD3.isDark 
-                ? NSColor(srgbRed: 0.35, green: 0.26, blue: 0.08, alpha: 0.6) 
-                : NSColor(srgbRed: 0.98, green: 0.92, blue: 0.78, alpha: 0.9)
-            let text = MD3.isDark 
-                ? NSColor(srgbRed: 0.96, green: 0.78, blue: 0.35, alpha: 1.0) 
-                : NSColor(srgbRed: 0.68, green: 0.44, blue: 0.05, alpha: 1.0)
-            return (bg, text)
+            return (MD3.warningContainer.withAlphaComponent(isSelected ? 0.70 : 0.90), MD3.onWarningContainer)
         } else {
-            return (MD3.errorContainer, MD3.onErrorContainer)
+            return (MD3.errorContainer.withAlphaComponent(isSelected ? 0.70 : 0.90), MD3.onErrorContainer)
         }
     }
 
@@ -1043,6 +1115,11 @@ final class MD3NodeTileView: NSView, MD3Themeable {
 
     override func mouseDown(with event: NSEvent) {
         if isInteractive {
+            MD3Motion.animatePress(self, pressed: true, scale: 0.97)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+                guard let self else { return }
+                MD3Motion.animatePress(self, pressed: false)
+            }
             onClick?()
         }
     }
@@ -1176,11 +1253,11 @@ final class MD3GroupDelayButton: NSView, MD3Themeable {
 
             if let ms = Int(numStr) {
                 if ms < 400 {
-                    label.textColor = NSColor(red: 0.15, green: 0.54, blue: 0.28, alpha: 1.0)
+                    label.textColor = MD3.success
                 } else if ms < 800 {
-                    label.textColor = NSColor(red: 0.65, green: 0.45, blue: 0.05, alpha: 1.0)
+                    label.textColor = MD3.warning
                 } else {
-                    label.textColor = NSColor(red: 0.80, green: 0.20, blue: 0.20, alpha: 1.0)
+                    label.textColor = MD3.error
                 }
             } else {
                 label.textColor = MD3.onSurfaceVariant

@@ -40,44 +40,39 @@ extension MainWindowController {
         headerStack.spacing = 3
         headerStack.translatesAutoresizingMaskIntoConstraints = false
 
-        let addButton = MD3Button()
-        addButton.title = "添加订阅"
-        addButton.image = NSImage(systemSymbolName: "plus.circle.fill", accessibilityDescription: nil)
-        addButton.style = .filled
-        addButton.target = self
-        addButton.action = #selector(addSubscriptionClicked)
-        addButton.translatesAutoresizingMaskIntoConstraints = false
-        addButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let importClipboardButton = MD3Button.makeIconButton(
+            symbol: "doc.on.clipboard",
+            tooltip: "从剪贴板导入",
+            style: .icon,
+            target: self,
+            action: #selector(importSubscriptionFromClipboardClicked)
+        )
 
-        let importFileButton = MD3Button()
-        importFileButton.title = "从文件导入"
-        importFileButton.image = NSImage(systemSymbolName: "doc.text", accessibilityDescription: nil)
-        importFileButton.style = .outlined
-        importFileButton.target = self
-        importFileButton.action = #selector(importSubscriptionFileClicked)
-        importFileButton.translatesAutoresizingMaskIntoConstraints = false
-        importFileButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let importFileButton = MD3Button.makeIconButton(
+            symbol: "doc.badge.plus",
+            tooltip: "从文件导入",
+            style: .icon,
+            target: self,
+            action: #selector(importSubscriptionFileClicked)
+        )
 
-        let importClipboardButton = MD3Button()
-        importClipboardButton.title = "从剪贴板"
-        importClipboardButton.image = NSImage(systemSymbolName: "doc.on.clipboard", accessibilityDescription: nil)
-        importClipboardButton.style = .outlined
-        importClipboardButton.target = self
-        importClipboardButton.action = #selector(importSubscriptionFromClipboardClicked)
-        importClipboardButton.translatesAutoresizingMaskIntoConstraints = false
-        importClipboardButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let deleteButton = MD3Button.makeIconButton(
+            symbol: "trash",
+            tooltip: "删除选中订阅",
+            style: .iconDestructive,
+            target: self,
+            action: #selector(deleteSubscriptionClicked)
+        )
 
-        let deleteButton = MD3Button()
-        deleteButton.title = "删除订阅"
-        deleteButton.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
-        deleteButton.style = .destructive
-        deleteButton.target = self
-        deleteButton.action = #selector(deleteSubscriptionClicked)
-        deleteButton.translatesAutoresizingMaskIntoConstraints = false
-        deleteButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        let addButton = MD3Button.makeIconButton(
+            symbol: "plus",
+            tooltip: "添加订阅",
+            style: .iconPrimary,
+            target: self,
+            action: #selector(addSubscriptionClicked)
+        )
 
-        let buttons = NSStackView(views: [addButton, importFileButton, importClipboardButton, deleteButton])
-        ConsoleControlLayout.equalizeActionWidths([addButton, importFileButton, importClipboardButton, deleteButton])
+        let buttons = NSStackView(views: [importClipboardButton, importFileButton, deleteButton, addButton])
         buttons.orientation = .horizontal
         buttons.spacing = 10
         buttons.edgeInsets = NSEdgeInsetsZero
@@ -117,16 +112,15 @@ extension MainWindowController {
         NSLayoutConstraint.activate([
             headerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
             headerStack.topAnchor.constraint(equalTo: view.topAnchor, constant: 28),
-            headerStack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
+            headerStack.trailingAnchor.constraint(lessThanOrEqualTo: buttons.leadingAnchor, constant: -16),
 
-            buttons.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
-            buttons.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
-            buttons.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 18),
-            buttons.heightAnchor.constraint(equalToConstant: 34),
+            buttons.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
+            buttons.centerYAnchor.constraint(equalTo: headerStack.centerYAnchor),
+            buttons.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight),
 
             scroll.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
-            scroll.topAnchor.constraint(equalTo: buttons.bottomAnchor, constant: 16),
+            scroll.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 18),
             scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -24)
         ])
 
@@ -172,14 +166,14 @@ extension MainWindowController {
         let nameField = MD3TextField()
         nameField.placeholderString = "订阅名称 (如: Xboard)"
         nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-        nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        nameField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+        nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let urlField = MD3TextField()
         urlField.placeholderString = "https://..."
         urlField.translatesAutoresizingMaskIntoConstraints = false
-        urlField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-        urlField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        urlField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+        urlField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let stack = NSStackView(views: [nameField, urlField])
         stack.orientation = .vertical
@@ -290,15 +284,15 @@ extension MainWindowController {
         nameField.stringValue = subscription.name
         nameField.placeholderString = "订阅名称"
         nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-        nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        nameField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+        nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let urlField = MD3TextField()
         urlField.stringValue = subscription.url
         urlField.placeholderString = "https://..."
         urlField.translatesAutoresizingMaskIntoConstraints = false
-        urlField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-        urlField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+        urlField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+        urlField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let stack = NSStackView(views: [nameField, urlField])
         stack.orientation = .vertical
@@ -645,17 +639,26 @@ extension MainWindowController {
         let configURL = store.configURL(for: profile)
         let baseURL = store.ruleBaseURL(for: subscription.id)
         let projectionURL = store.ruleProjectionURL(for: subscription.id)
+        let savedCustomGroups = store.loadCustomNodeGroups(for: subscription.id)
         var resolvedConfig = config
+        var unmatchedGroups: [String] = []
+        if !savedCustomGroups.isEmpty, let parsedBase = parseConfigObject(from: config) {
+            let groupProjection = NodeGroupProjector.project(config: parsedBase, customGroups: savedCustomGroups)
+            unmatchedGroups = groupProjection.unmatchedGroupNames
+            if let rendered = try? renderConfig(groupProjection.config) {
+                resolvedConfig = rendered
+            }
+        }
         if FileManager.default.fileExists(atPath: configURL.path),
            let existingText = try? String(contentsOf: configURL, encoding: .utf8) {
-            resolvedConfig = ProxyModeConfig.preserveSelectorDefaults(from: existingText, into: config)
+            resolvedConfig = ProxyModeConfig.preserveSelectorDefaults(from: existingText, into: resolvedConfig)
         }
         var snapshots: [(URL, Data?)] = []
         do {
             for url in [configURL, baseURL, projectionURL] {
                 snapshots.append((url, FileManager.default.fileExists(atPath: url.path) ? try Data(contentsOf: url) : nil))
             }
-            try store.saveRuleBase(resolvedConfig, for: subscription.id)
+            try store.saveRuleBase(config, for: subscription.id)
             let merged = try renderConfig(try applyCustomRules(to: resolvedConfig, subscriptionID: subscription.id))
             try checkRuleSetConfig(merged)
             try Data(merged.utf8).write(to: configURL, options: .atomic)
@@ -702,6 +705,9 @@ extension MainWindowController {
             refreshHomeFeatureStatus()
         }
         appendLog("[订阅] \(subscription.name) 已刷新并写入配置\n")
+        if !unmatchedGroups.isEmpty {
+            appendLog("[节点组] 订阅「\(subscription.name)」刷新后以下自定义节点组匹配 0 个节点，暂未生效：\(unmatchedGroups.joined(separator: "、"))\n")
+        }
         RecentStatusTracker.shared.record("订阅「\(subscription.name)」已更新", level: .success)
         showToast("订阅「\(subscription.name)」已更新", style: .success)
 
@@ -781,14 +787,14 @@ extension MainWindowController {
             let nameField = MD3TextField()
             nameField.placeholderString = "订阅名称 (如: 机场名)"
             nameField.translatesAutoresizingMaskIntoConstraints = false
-            nameField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-            nameField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            nameField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+            nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
             let urlField = MD3TextField()
             urlField.stringValue = text
             urlField.translatesAutoresizingMaskIntoConstraints = false
-            urlField.widthAnchor.constraint(equalToConstant: 432).isActive = true
-            urlField.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            urlField.widthAnchor.constraint(equalToConstant: 412).isActive = true
+            urlField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
             let stack = NSStackView(views: [nameField, urlField])
             stack.orientation = .vertical; stack.spacing = 12; stack.alignment = .leading

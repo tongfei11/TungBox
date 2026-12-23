@@ -115,7 +115,7 @@ enum ClashAPI {
                 snapshot.connectionsByPort[port] = connections
                 snapshot.connections.append(contentsOf: connections.map { conn in
                     var connection = conn
-                    if port != 9090 { connection.id = "p\(port):\(conn.id)" }
+                    if port != TungBoxConfig.userClashAPIPort { connection.id = "p\(port):\(conn.id)" }
                     return connection
                 })
                 // Lifetime totals include UDP, IPv6 and already closed connections.
@@ -216,7 +216,7 @@ enum ClashAPI {
         }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        let effectivePort = port ?? 9090
+        let effectivePort = port ?? TungBoxConfig.userClashAPIPort
         request.setValue("Bearer \(secret ?? TungBoxConfig.clashAPISecret(for: effectivePort))", forHTTPHeaderField: "Authorization")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

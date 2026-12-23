@@ -4,7 +4,7 @@ import Foundation
 // MARK: - MD3 Text Field
 
 final class MD3TextFieldCell: NSTextFieldCell {
-    var textInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+    var textInsets = NSEdgeInsets(top: 7, left: 12, bottom: 7, right: 12)
 
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         var newRect = super.drawingRect(forBounds: rect)
@@ -13,6 +13,10 @@ final class MD3TextFieldCell: NSTextFieldCell {
         newRect.size.width -= (textInsets.left + textInsets.right)
         newRect.size.height -= (textInsets.top + textInsets.bottom)
         return newRect
+    }
+
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        drawingRect(forBounds: rect)
     }
 
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate anObject: Any?, start selStart: Int, length selLength: Int) {
@@ -27,6 +31,10 @@ final class MD3TextFieldCell: NSTextFieldCell {
 }
 
 final class MD3TextField: NSTextField, MD3Themeable {
+    // The custom rounded border occupies the entire frame; drop AppKit's default
+    // horizontal alignmentRectInsets (2pt) so borders are never clipped by containers.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
     override class var cellClass: AnyClass? {
         get { MD3TextFieldCell.self }
         set {}
@@ -66,21 +74,67 @@ final class MD3TextField: NSTextField, MD3Themeable {
         setup()
     }
 
+    private var isHovered = false {
+        didSet { needsDisplay = true }
+    }
+    private var trackingArea: NSTrackingArea?
+
     private func setup() {
         self.wantsLayer = true
         self.focusRingType = .none
         self.isBezeled = false
         self.drawsBackground = false
+        self.font = .systemFont(ofSize: 13)
+        self.usesSingleLineMode = true
+        self.cell?.isScrollable = true
+        self.cell?.wraps = false
 
         NotificationCenter.default.addObserver(self, selector: #selector(textFocusDidChange), name: NSControl.textDidBeginEditingNotification, object: self)
         NotificationCenter.default.addObserver(self, selector: #selector(textFocusDidChange), name: NSControl.textDidEndEditingNotification, object: self)
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            if let editor = currentEditor() as? NSTextView {
+                editor.insertionPointColor = MD3.primary
+                editor.textColor = MD3.onSurface
+            }
+            needsDisplay = true
+        }
+        return accepted
     }
 
     deinit {
         NotificationCenter.default.removeObserver(self)
     }
 
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+    }
+
     @objc private func textFocusDidChange() {
+        if let editor = currentEditor() as? NSTextView {
+            editor.insertionPointColor = MD3.primary
+            editor.textColor = MD3.onSurface
+        }
         self.needsDisplay = true
     }
 
@@ -97,15 +151,34 @@ final class MD3TextField: NSTextField, MD3Themeable {
 
     override func updateLayer() {
         super.updateLayer()
-        self.layer?.cornerRadius = 8
-        self.layer?.borderWidth = isFocused ? 2.0 : 1.0
-        self.layer?.borderColor = isFocused ? MD3.primary.cgColor : MD3.outlineVariant.cgColor
-        self.layer?.backgroundColor = MD3.surfaceContainer.cgColor
+        self.layer?.cornerRadius = 10
+        if !isEnabled {
+            self.layer?.borderWidth = 0
+            self.layer?.borderColor = NSColor.clear.cgColor
+            self.layer?.backgroundColor = MD3.onSurface.withAlphaComponent(0.06).cgColor
+            self.textColor = MD3.onSurface.withAlphaComponent(0.38)
+            return
+        }
+        if isFocused {
+            self.layer?.borderWidth = 2.0
+            self.layer?.borderColor = MD3.primary.cgColor
+            self.layer?.backgroundColor = (MD3.isDark ? MD3.surfaceContainer : MD3.surface).cgColor
+        } else {
+            let baseBg = MD3.surfaceContainerHigh
+            let bg = isHovered ? baseBg.applyingMD3StateLayer(tint: MD3.onSurface, opacity: 0.06) : baseBg
+            self.layer?.borderWidth = 0
+            self.layer?.borderColor = NSColor.clear.cgColor
+            self.layer?.backgroundColor = bg.cgColor
+        }
         self.textColor = MD3.onSurface
     }
 
     func themeChanged() {
         updatePlaceholder()
+        if let editor = currentEditor() as? NSTextView {
+            editor.insertionPointColor = MD3.primary
+            editor.textColor = MD3.onSurface
+        }
         self.needsDisplay = true
     }
 }
@@ -131,6 +204,10 @@ final class MD3PillView: NSView, MD3Themeable {
     override func updateLayer() {
         super.updateLayer()
         layer?.backgroundColor = MD3.primary.cgColor
+        layer?.shadowColor = MD3.primary.cgColor
+        layer?.shadowOpacity = MD3.isDark ? 0.30 : 0.22
+        layer?.shadowRadius = 4
+        layer?.shadowOffset = CGSize(width: 0, height: -1)
     }
 
     func themeChanged() {
@@ -204,11 +281,9 @@ final class MD3SegmentedControl: NSView, MD3Themeable {
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         super.updateLayer()
-        layer?.borderColor = MD3.outlineVariant.cgColor
-        layer?.borderWidth = 1
-        layer?.backgroundColor = (MD3.isDark
-            ? MD3.surfaceContainer.mixed(with: MD3.outlineVariant, ratio: 0.3)
-            : MD3.surfaceContainerHighest.mixed(with: MD3.surface, ratio: 0.4)).cgColor
+        layer?.borderColor = NSColor.clear.cgColor
+        layer?.borderWidth = 0
+        layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
     }
 
     private func setupSegments() {
@@ -254,8 +329,8 @@ final class MD3SegmentedControl: NSView, MD3Themeable {
 
         if animated {
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.2
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                context.duration = 0.22
+                context.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.0, 0.0, 1.0)
                 slidingPill.animator().frame = targetFrame
             }
         } else {
@@ -274,8 +349,16 @@ final class MD3SegmentedControl: NSView, MD3Themeable {
 // MARK: - MD3 Switch
 final class MD3Switch: NSControl, MD3Themeable {
     private let track = NSView()
+    private let thumbHalo = NSView()
     private let thumb = NSView()
-    private var isPressed = false
+    private let checkIcon = NSImageView()
+    private var isHovered = false {
+        didSet { updateVisuals(animated: true) }
+    }
+    private var isPressed = false {
+        didSet { updateVisuals(animated: true) }
+    }
+    private var trackingArea: NSTrackingArea?
 
     var isOn: Bool = false {
         didSet {
@@ -286,11 +369,18 @@ final class MD3Switch: NSControl, MD3Themeable {
 
     override var isEnabled: Bool {
         didSet {
+            if !isEnabled {
+                isHovered = false
+                isPressed = false
+            }
             updateVisuals(animated: false)
+            window?.invalidateCursorRects(for: self)
         }
     }
 
     private var thumbLeadingConstraint: NSLayoutConstraint?
+    private var thumbWidthConstraint: NSLayoutConstraint?
+    private var thumbHeightConstraint: NSLayoutConstraint?
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -304,20 +394,36 @@ final class MD3Switch: NSControl, MD3Themeable {
 
     private func setup() {
         wantsLayer = true
+        layer?.masksToBounds = false
 
         track.wantsLayer = true
         track.layer?.cornerRadius = 14
         track.translatesAutoresizingMaskIntoConstraints = false
         addSubview(track)
 
+        thumbHalo.wantsLayer = true
+        thumbHalo.layer?.cornerRadius = 16
+        thumbHalo.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(thumbHalo)
+
         thumb.wantsLayer = true
-        thumb.layer?.cornerRadius = 10
-        thumb.layer?.shadowColor = NSColor.black.cgColor
-        thumb.layer?.shadowOpacity = 0.2
-        thumb.layer?.shadowRadius = 1
-        thumb.layer?.shadowOffset = CGSize(width: 0, height: 1)
+        thumb.layer?.cornerRadius = 7
         thumb.translatesAutoresizingMaskIntoConstraints = false
         addSubview(thumb)
+
+        let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        checkIcon.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
+        checkIcon.imageScaling = .scaleProportionallyDown
+        checkIcon.translatesAutoresizingMaskIntoConstraints = false
+        thumb.addSubview(checkIcon)
+
+        let widthC = thumb.widthAnchor.constraint(equalToConstant: 14)
+        let heightC = thumb.heightAnchor.constraint(equalToConstant: 14)
+        let leadingC = thumb.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 7)
+        thumbWidthConstraint = widthC
+        thumbHeightConstraint = heightC
+        thumbLeadingConstraint = leadingC
 
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 52),
@@ -329,14 +435,47 @@ final class MD3Switch: NSControl, MD3Themeable {
             track.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             thumb.centerYAnchor.constraint(equalTo: centerYAnchor),
-            thumb.widthAnchor.constraint(equalToConstant: 20),
-            thumb.heightAnchor.constraint(equalToConstant: 20)
+            widthC,
+            heightC,
+            leadingC,
+
+            thumbHalo.centerXAnchor.constraint(equalTo: thumb.centerXAnchor),
+            thumbHalo.centerYAnchor.constraint(equalTo: thumb.centerYAnchor),
+            thumbHalo.widthAnchor.constraint(equalToConstant: 32),
+            thumbHalo.heightAnchor.constraint(equalToConstant: 32),
+
+            checkIcon.centerXAnchor.constraint(equalTo: thumb.centerXAnchor),
+            checkIcon.centerYAnchor.constraint(equalTo: thumb.centerYAnchor),
+            checkIcon.widthAnchor.constraint(equalToConstant: 11),
+            checkIcon.heightAnchor.constraint(equalToConstant: 11)
         ])
 
-        thumbLeadingConstraint = thumb.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4)
-        thumbLeadingConstraint?.isActive = true
-
         updateVisuals(animated: false)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let existing = trackingArea {
+            removeTrackingArea(existing)
+        }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        isHovered = true
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovered = false
+        isPressed = false
     }
 
     // The track and thumb only draw. Route their complete hit area to the control
@@ -368,22 +507,68 @@ final class MD3Switch: NSControl, MD3Themeable {
     }
 
     private func updateVisuals(animated: Bool) {
-        let targetConstant: CGFloat = isOn ? (52 - 20 - 4) : 4
-        let trackColor = isOn ? MD3.primary : MD3.surfaceContainer
-        let thumbColor = isOn ? MD3.onPrimary : MD3.outline
+        let thumbHeight: CGFloat = isOn ? 22 : 18
+        let thumbWidth: CGFloat = (isPressed && isEnabled) ? (isOn ? 26 : 22) : thumbHeight
+        let targetLeading: CGFloat = isOn ? (52 - thumbWidth - 3) : 5
+
+        let trackColor: NSColor
+        let thumbColor: NSColor
+        let haloColor: NSColor
+        let iconTint: NSColor
+
+        if !isEnabled {
+            trackColor = MD3.onSurface.withAlphaComponent(0.10)
+            thumbColor = isOn ? MD3.surface : MD3.onSurface.withAlphaComponent(0.32)
+            haloColor = .clear
+            iconTint = MD3.onSurface.withAlphaComponent(0.32)
+        } else if isOn {
+            trackColor = MD3.primary
+            thumbColor = (isHovered || isPressed) ? MD3.primaryContainer : MD3.onPrimary
+            haloColor = isPressed ? MD3.primary.withAlphaComponent(0.16) : (isHovered ? MD3.primary.withAlphaComponent(0.10) : .clear)
+            iconTint = isHovered ? MD3.onPrimaryContainer : MD3.primary
+        } else {
+            trackColor = MD3.isDark
+                ? MD3.surfaceContainerHighest
+                : MD3.onSurface.withAlphaComponent(0.13)
+            thumbColor = MD3.isDark
+                ? MD3.onSurfaceVariant
+                : MD3.onSurfaceVariant.withAlphaComponent(isHovered ? 0.92 : 0.78)
+            haloColor = isPressed ? MD3.onSurface.withAlphaComponent(0.10) : (isHovered ? MD3.onSurface.withAlphaComponent(0.06) : .clear)
+            iconTint = .clear
+        }
+
+        checkIcon.contentTintColor = iconTint
+        track.layer?.borderWidth = 0
+        thumbHalo.layer?.backgroundColor = haloColor.cgColor
+        thumb.layer?.shadowColor = NSColor.black.cgColor
+        thumb.layer?.shadowOpacity = (isOn && isEnabled) ? 0.16 : 0.08
+        thumb.layer?.shadowRadius = 2.5
+        thumb.layer?.shadowOffset = CGSize(width: 0, height: -1)
+
+        let applyLayout = {
+            self.thumbLeadingConstraint?.constant = targetLeading
+            self.thumbWidthConstraint?.constant = thumbWidth
+            self.thumbHeightConstraint?.constant = thumbHeight
+            self.thumb.layer?.cornerRadius = thumbHeight / 2
+            self.track.layer?.backgroundColor = trackColor.cgColor
+            self.thumb.layer?.backgroundColor = thumbColor.cgColor
+            self.checkIcon.alphaValue = self.isOn ? 1.0 : 0.0
+        }
 
         if animated {
-            NSAnimationContext.runAnimationGroup({ context in
-                context.duration = 0.2
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                thumbLeadingConstraint?.animator().constant = targetConstant
-                track.animator().layer?.backgroundColor = trackColor.cgColor
-                thumb.animator().layer?.backgroundColor = thumbColor.cgColor
-            })
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.22
+                context.timingFunction = MD3Motion.emphasizedDecelerate
+                self.thumbLeadingConstraint?.animator().constant = targetLeading
+                self.thumbWidthConstraint?.animator().constant = thumbWidth
+                self.thumbHeightConstraint?.animator().constant = thumbHeight
+                self.thumb.layer?.cornerRadius = thumbHeight / 2
+                self.track.animator().layer?.backgroundColor = trackColor.cgColor
+                self.thumb.animator().layer?.backgroundColor = thumbColor.cgColor
+                self.checkIcon.animator().alphaValue = self.isOn ? 1.0 : 0.0
+            }
         } else {
-            thumbLeadingConstraint?.constant = targetConstant
-            track.layer?.backgroundColor = trackColor.cgColor
-            thumb.layer?.backgroundColor = thumbColor.cgColor
+            applyLayout()
         }
     }
 
@@ -414,11 +599,18 @@ final class MD3Checkbox: NSControl, MD3Themeable {
         }
     }
 
+    private let stateLayerView = NSView()
     private let boxView = NSView()
     private let checkIcon = NSImageView()
     private let labelField = NSTextField(labelWithString: "")
 
     private var isHovered = false {
+        didSet {
+            updateColors()
+        }
+    }
+
+    private var isPressed = false {
         didSet {
             updateColors()
         }
@@ -439,6 +631,9 @@ final class MD3Checkbox: NSControl, MD3Themeable {
     }
 
     override var intrinsicContentSize: NSSize {
+        if title.isEmpty {
+            return NSSize(width: 20, height: 24)
+        }
         let labelSize = labelField.intrinsicContentSize
         return NSSize(width: 18 + 8 + labelSize.width, height: 24)
     }
@@ -454,6 +649,11 @@ final class MD3Checkbox: NSControl, MD3Themeable {
         trackingArea = newArea
     }
 
+    override func resetCursorRects() {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     override func mouseEntered(with event: NSEvent) {
         guard !isBlockedByMD3Dialog else { return }
 
@@ -464,29 +664,45 @@ final class MD3Checkbox: NSControl, MD3Themeable {
     override func mouseExited(with event: NSEvent) {
         guard isEnabled else { return }
         isHovered = false
+        isPressed = false
     }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
+        isPressed = true
         isChecked.toggle()
+        if isChecked {
+            MD3Motion.animatePopIn(checkIcon, fromScale: 0.3)
+        }
         sendAction(action, to: target)
+        isPressed = false
     }
 
     private func setup() {
         wantsLayer = true
+        layer?.masksToBounds = false
+
+        stateLayerView.wantsLayer = true
+        stateLayerView.layer?.cornerRadius = 14
+        stateLayerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stateLayerView)
 
         boxView.wantsLayer = true
-        boxView.layer?.cornerRadius = 4
+        boxView.layer?.cornerRadius = 3
         boxView.layer?.borderWidth = 2
         boxView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(boxView)
 
-        checkIcon.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+        let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .bold)
+        checkIcon.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config)
         checkIcon.imageScaling = .scaleProportionallyDown
         checkIcon.translatesAutoresizingMaskIntoConstraints = false
         boxView.addSubview(checkIcon)
 
         labelField.font = .systemFont(ofSize: 13)
+        labelField.lineBreakMode = .byTruncatingTail
+        labelField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         labelField.translatesAutoresizingMaskIntoConstraints = false
         addSubview(labelField)
 
@@ -495,6 +711,11 @@ final class MD3Checkbox: NSControl, MD3Themeable {
             boxView.centerYAnchor.constraint(equalTo: centerYAnchor),
             boxView.widthAnchor.constraint(equalToConstant: 18),
             boxView.heightAnchor.constraint(equalToConstant: 18),
+
+            stateLayerView.centerXAnchor.constraint(equalTo: boxView.centerXAnchor),
+            stateLayerView.centerYAnchor.constraint(equalTo: boxView.centerYAnchor),
+            stateLayerView.widthAnchor.constraint(equalToConstant: 28),
+            stateLayerView.heightAnchor.constraint(equalToConstant: 28),
 
             checkIcon.centerXAnchor.constraint(equalTo: boxView.centerXAnchor),
             checkIcon.centerYAnchor.constraint(equalTo: boxView.centerYAnchor),
@@ -514,19 +735,27 @@ final class MD3Checkbox: NSControl, MD3Themeable {
     func updateColors() {
         if isEnabled {
             alphaValue = 1.0
+            let activeColor = accentColor ?? MD3.primary
             if isChecked {
-                boxView.layer?.backgroundColor = (accentColor ?? MD3.primary).cgColor
-                boxView.layer?.borderColor = (accentColor ?? MD3.primary).cgColor
+                boxView.layer?.backgroundColor = activeColor.cgColor
+                boxView.layer?.borderColor = activeColor.cgColor
                 checkIcon.isHidden = false
                 checkIcon.contentTintColor = accentColor == nil ? MD3.onPrimary : (MD3.isDark ? .black : .white)
+                stateLayerView.layer?.backgroundColor = isPressed
+                    ? activeColor.withAlphaComponent(0.14).cgColor
+                    : (isHovered ? activeColor.withAlphaComponent(0.10).cgColor : NSColor.clear.cgColor)
             } else {
-                boxView.layer?.backgroundColor = isHovered ? MD3.surfaceContainer.cgColor : NSColor.clear.cgColor
-                boxView.layer?.borderColor = (accentColor ?? MD3.outline).cgColor
+                boxView.layer?.backgroundColor = NSColor.clear.cgColor
+                boxView.layer?.borderColor = (accentColor ?? (isHovered ? MD3.onSurface : MD3.onSurfaceVariant)).cgColor
                 checkIcon.isHidden = true
+                stateLayerView.layer?.backgroundColor = isPressed
+                    ? MD3.onSurface.withAlphaComponent(0.12).cgColor
+                    : (isHovered ? MD3.onSurface.withAlphaComponent(0.08).cgColor : NSColor.clear.cgColor)
             }
             labelField.textColor = accentColor ?? MD3.onSurface
         } else {
             alphaValue = 0.38
+            stateLayerView.layer?.backgroundColor = NSColor.clear.cgColor
             if isChecked {
                 boxView.layer?.backgroundColor = MD3.onSurface.withAlphaComponent(0.12).cgColor
                 boxView.layer?.borderColor = NSColor.clear.cgColor
@@ -563,15 +792,447 @@ final class MD3Checkbox: NSControl, MD3Themeable {
         invalidateIntrinsicContentSize()
     }
 }
+// MARK: - MD3 Custom Dropdown Menu
+
+@MainActor
+private final class MD3DropdownOptionRow: NSView {
+    let itemIndex: Int
+    let isItemEnabled: Bool
+    var isSelectedOption: Bool = false { didSet { updateVisuals() } }
+    var isHighlightedOption: Bool = false { didSet { updateVisuals() } }
+    var onSelect: ((Int) -> Void)?
+    var onHoverChange: ((Int) -> Void)?
+
+    private let titleLabel = NSTextField(labelWithString: "")
+    private let checkIcon = NSImageView()
+    private var trackingArea: NSTrackingArea?
+    private let hasAttributedTitle: Bool
+
+    init(index: Int, item: NSMenuItem, font: NSFont, selected: Bool) {
+        self.itemIndex = index
+        self.isItemEnabled = item.isEnabled
+        self.isSelectedOption = selected
+        self.hasAttributedTitle = (item.attributedTitle?.length ?? 0) > 0
+        super.init(frame: .zero)
+
+        wantsLayer = true
+        layer?.cornerRadius = 11
+
+        titleLabel.isEditable = false
+        titleLabel.isSelectable = false
+        titleLabel.isBezeled = false
+        titleLabel.drawsBackground = false
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        if let attributed = item.attributedTitle, attributed.length > 0 {
+            titleLabel.attributedStringValue = attributed
+        } else {
+            titleLabel.stringValue = item.title
+            titleLabel.font = NSFont.systemFont(ofSize: font.pointSize, weight: selected ? .semibold : .medium)
+        }
+        addSubview(titleLabel)
+
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 11, weight: .bold)
+        checkIcon.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)?
+            .withSymbolConfiguration(symbolConfig)
+        checkIcon.imageScaling = .scaleProportionallyDown
+        checkIcon.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(checkIcon)
+
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: 34),
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: checkIcon.leadingAnchor, constant: -8),
+
+            checkIcon.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            checkIcon.centerYAnchor.constraint(equalTo: centerYAnchor),
+            checkIcon.widthAnchor.constraint(equalToConstant: 14),
+            checkIcon.heightAnchor.constraint(equalToConstant: 14)
+        ])
+
+        updateVisuals()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let old = trackingArea { removeTrackingArea(old) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func resetCursorRects() {
+        if isItemEnabled {
+            addCursorRect(bounds, cursor: .pointingHand)
+        }
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        guard isItemEnabled else { return }
+        onHoverChange?(itemIndex)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        guard isItemEnabled else { return }
+        let loc = convert(event.locationInWindow, from: nil)
+        if bounds.contains(loc) {
+            onSelect?(itemIndex)
+        }
+    }
+
+    func updateVisuals() {
+        checkIcon.isHidden = !isSelectedOption
+        if !isItemEnabled {
+            layer?.backgroundColor = NSColor.clear.cgColor
+            if !hasAttributedTitle {
+                titleLabel.textColor = MD3.onSurface.withAlphaComponent(0.38)
+            }
+            alphaValue = 0.5
+            return
+        }
+        alphaValue = 1.0
+        var bg: NSColor = isSelectedOption ? MD3.secondaryContainer : .clear
+        let fg: NSColor = isSelectedOption ? MD3.onSecondaryContainer : MD3.onSurface
+        if isHighlightedOption {
+            bg = bg.applyingMD3StateLayer(tint: isSelectedOption ? MD3.onSecondaryContainer : MD3.onSurface, opacity: 0.08)
+        }
+        layer?.backgroundColor = bg.cgColor
+        if !hasAttributedTitle {
+            titleLabel.textColor = fg
+        }
+        checkIcon.contentTintColor = MD3.onSecondaryContainer
+    }
+}
+
+@MainActor
+private final class MD3DropdownMenuController {
+    private weak var anchorView: NSView?
+    private let panel: NSPanel
+    private var optionRows: [MD3DropdownOptionRow] = []
+    private var highlightedIndex: Int?
+    private var localMonitor: Any?
+    private var globalMonitor: Any?
+    private var isClosed = false
+    private let onSelect: (Int) -> Void
+    private let onDismiss: () -> Void
+
+    init(
+        anchor: NSView,
+        items: [NSMenuItem],
+        selectedIndex: Int,
+        font: NSFont,
+        onSelect: @escaping (Int) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.anchorView = anchor
+        self.onSelect = onSelect
+        self.onDismiss = onDismiss
+
+        let shadowPad: CGFloat = 18
+        let cardPaddingV: CGFloat = 8
+        let cardPaddingH: CGFloat = 8
+        let rowHeight: CGFloat = 36
+        let rowSpacing: CGFloat = 2
+        let maxVisibleRows = 8
+
+        let textAttrs: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: font.pointSize, weight: .semibold)]
+        let maxItemTextWidth = items.reduce(CGFloat(0)) { partial, item in
+            if item.isSeparatorItem { return partial }
+            let w: CGFloat
+            if let attr = item.attributedTitle, attr.length > 0 {
+                w = attr.size().width
+            } else {
+                w = (item.title as NSString).size(withAttributes: textAttrs).width
+            }
+            return max(partial, ceil(w))
+        }
+        let cardWidth = max(anchor.bounds.width, min(maxItemTextWidth + 56, 360))
+
+        let visibleItemsCount = items.filter { !$0.isSeparatorItem }.count
+        let separatorCount = items.count - visibleItemsCount
+        let contentHeight = CGFloat(visibleItemsCount) * rowHeight
+            + CGFloat(separatorCount) * 9
+            + CGFloat(max(items.count - 1, 0)) * rowSpacing
+        let maxScrollHeight = CGFloat(maxVisibleRows) * rowHeight + CGFloat(maxVisibleRows - 1) * rowSpacing
+        let needsScroll = contentHeight > maxScrollHeight
+        let scrollHeight = min(contentHeight, maxScrollHeight)
+        let cardHeight = scrollHeight + cardPaddingV * 2
+
+        let panelSize = NSSize(width: cardWidth + shadowPad * 2, height: cardHeight + shadowPad * 2)
+
+        let panel = NSPanel(
+            contentRect: NSRect(origin: .zero, size: panelSize),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = .popUpMenu
+        panel.isReleasedWhenClosed = false
+        self.panel = panel
+
+        let root = NSView(frame: NSRect(origin: .zero, size: panelSize))
+        root.wantsLayer = true
+        panel.contentView = root
+
+        let card = NSView()
+        card.wantsLayer = true
+        card.shadow = NSShadow()
+        card.layer?.cornerRadius = 16
+        card.layer?.backgroundColor = (MD3.isDark ? MD3.surfaceContainerHigh : MD3.surface).cgColor
+        card.layer?.borderWidth = 1.0
+        card.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(MD3.isDark ? 0.55 : 0.45).cgColor
+        card.layer?.shadowColor = NSColor.black.cgColor
+        card.layer?.shadowOpacity = MD3.isDark ? 0.45 : 0.18
+        card.layer?.shadowRadius = 18
+        card.layer?.shadowOffset = CGSize(width: 0, height: -6)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(card)
+
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.spacing = rowSpacing
+        stack.alignment = .leading
+        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        for (index, item) in items.enumerated() {
+            if item.isSeparatorItem {
+                let sepWrap = NSView()
+                sepWrap.translatesAutoresizingMaskIntoConstraints = false
+                let sep = NSView()
+                sep.wantsLayer = true
+                sep.layer?.backgroundColor = MD3.outlineVariant.withAlphaComponent(0.55).cgColor
+                sep.translatesAutoresizingMaskIntoConstraints = false
+                sepWrap.addSubview(sep)
+                NSLayoutConstraint.activate([
+                    sepWrap.heightAnchor.constraint(equalToConstant: 9),
+                    sep.leadingAnchor.constraint(equalTo: sepWrap.leadingAnchor, constant: 8),
+                    sep.trailingAnchor.constraint(equalTo: sepWrap.trailingAnchor, constant: -8),
+                    sep.centerYAnchor.constraint(equalTo: sepWrap.centerYAnchor),
+                    sep.heightAnchor.constraint(equalToConstant: 1)
+                ])
+                stack.addArrangedSubview(sepWrap)
+                sepWrap.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+                continue
+            }
+
+            let row = MD3DropdownOptionRow(index: index, item: item, font: font, selected: index == selectedIndex)
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.onSelect = { [weak self] chosen in
+                self?.choose(index: chosen)
+            }
+            row.onHoverChange = { [weak self] hovered in
+                self?.setHighlighted(index: hovered)
+            }
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            optionRows.append(row)
+        }
+
+        if needsScroll {
+            let docView = FlippedView()
+            docView.translatesAutoresizingMaskIntoConstraints = false
+            docView.addSubview(stack)
+            let scroll = MD3ScrollView()
+            scroll.drawsBackground = false
+            scroll.hasVerticalScroller = true
+            scroll.hasHorizontalScroller = false
+            scroll.documentView = docView
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            card.addSubview(scroll)
+
+            NSLayoutConstraint.activate([
+                scroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: cardPaddingH),
+                scroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -cardPaddingH),
+                scroll.topAnchor.constraint(equalTo: card.topAnchor, constant: cardPaddingV),
+                scroll.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -cardPaddingV),
+
+                docView.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+                stack.leadingAnchor.constraint(equalTo: docView.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: docView.trailingAnchor),
+                stack.topAnchor.constraint(equalTo: docView.topAnchor),
+                stack.bottomAnchor.constraint(equalTo: docView.bottomAnchor)
+            ])
+        } else {
+            card.addSubview(stack)
+            NSLayoutConstraint.activate([
+                stack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: cardPaddingH),
+                stack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -cardPaddingH),
+                stack.topAnchor.constraint(equalTo: card.topAnchor, constant: cardPaddingV),
+                stack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -cardPaddingV)
+            ])
+        }
+
+        NSLayoutConstraint.activate([
+            card.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: shadowPad),
+            card.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -shadowPad),
+            card.topAnchor.constraint(equalTo: root.topAnchor, constant: shadowPad),
+            card.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -shadowPad)
+        ])
+
+        if let window = anchor.window {
+            let anchorInWindow = anchor.convert(anchor.bounds, to: nil)
+            let anchorOnScreen = window.convertToScreen(anchorInWindow)
+            let screenFrame = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+
+            var originX = anchorOnScreen.minX - shadowPad
+            if originX + panelSize.width > screenFrame.maxX - 4 {
+                originX = max(screenFrame.minX + 4, screenFrame.maxX - 4 - panelSize.width)
+            }
+
+            let gap: CGFloat = 4
+            var originY = anchorOnScreen.minY - gap - cardHeight - shadowPad
+            if originY < screenFrame.minY + 4 {
+                originY = anchorOnScreen.maxY + gap - shadowPad
+            }
+            panel.setFrameOrigin(NSPoint(x: originX, y: originY))
+            window.addChildWindow(panel, ordered: .above)
+        }
+
+        highlightedIndex = selectedIndex
+        updateRowHighlights()
+    }
+
+    func show() {
+        panel.alphaValue = 0
+        panel.orderFront(nil)
+        if let cardLayer = panel.contentView?.subviews.first?.layer {
+            MD3Motion.ensureCenteredAnchor(for: cardLayer)
+            let scale = CABasicAnimation(keyPath: "transform")
+            let t = CATransform3DTranslate(CATransform3DMakeScale(0.96, 0.96, 1), 0, 6, 0)
+            scale.fromValue = t
+            scale.toValue = CATransform3DIdentity
+            scale.duration = 0.18
+            scale.timingFunction = MD3Motion.emphasizedDecelerate
+            cardLayer.add(scale, forKey: "md3DropdownOpen")
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.16
+            context.timingFunction = MD3Motion.emphasizedDecelerate
+            panel.animator().alphaValue = 1
+        }
+        installMonitors()
+    }
+
+    func close() {
+        guard !isClosed else { return }
+        isClosed = true
+        removeMonitors()
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        onDismiss()
+    }
+
+    private func choose(index: Int) {
+        guard !isClosed else { return }
+        close()
+        onSelect(index)
+    }
+
+    private func setHighlighted(index: Int) {
+        guard highlightedIndex != index else { return }
+        highlightedIndex = index
+        updateRowHighlights()
+    }
+
+    private func updateRowHighlights() {
+        for row in optionRows {
+            row.isHighlightedOption = (row.itemIndex == highlightedIndex)
+        }
+    }
+
+    private func moveHighlight(delta: Int) {
+        let enabledRows = optionRows.filter(\.isItemEnabled)
+        guard !enabledRows.isEmpty else { return }
+        if let current = highlightedIndex,
+           let pos = enabledRows.firstIndex(where: { $0.itemIndex == current }) {
+            let nextPos = (pos + delta + enabledRows.count) % enabledRows.count
+            setHighlighted(index: enabledRows[nextPos].itemIndex)
+        } else {
+            setHighlighted(index: enabledRows[0].itemIndex)
+        }
+    }
+
+    private func installMonitors() {
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            guard let self, !self.isClosed else { return event }
+            if event.type == .keyDown {
+                switch event.keyCode {
+                case 53: // Escape
+                    self.close()
+                    return nil
+                case 125: // Down arrow
+                    self.moveHighlight(delta: 1)
+                    return nil
+                case 126: // Up arrow
+                    self.moveHighlight(delta: -1)
+                    return nil
+                case 36, 49: // Return / Space
+                    if let idx = self.highlightedIndex {
+                        self.choose(index: idx)
+                    } else {
+                        self.close()
+                    }
+                    return nil
+                default:
+                    return event
+                }
+            }
+            if event.window !== self.panel {
+                let clickedAnchor: Bool = {
+                    guard let anchor = self.anchorView, let win = anchor.window, event.window === win else { return false }
+                    let localPt = anchor.convert(event.locationInWindow, from: nil)
+                    return anchor.bounds.contains(localPt)
+                }()
+                self.close()
+                return clickedAnchor ? nil : event
+            }
+            return event
+        }
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.close()
+            }
+        }
+    }
+
+    private func removeMonitors() {
+        if let localMonitor {
+            NSEvent.removeMonitor(localMonitor)
+            self.localMonitor = nil
+        }
+        if let globalMonitor {
+            NSEvent.removeMonitor(globalMonitor)
+            self.globalMonitor = nil
+        }
+    }
+}
+
 // MARK: - MD3 PopUp Button
 
 final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
+    // The custom filled background occupies the full bounds, unlike AppKit's bezel.
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
+
     private var isHovered = false {
         didSet {
             needsDisplay = true
         }
     }
 
+    private var isDropdownOpen = false {
+        didSet {
+            needsDisplay = true
+        }
+    }
+
+    private var activeDropdown: MD3DropdownMenuController?
     private var trackingArea: NSTrackingArea?
 
     convenience init() {
@@ -596,15 +1257,32 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
     }
 
     override var intrinsicContentSize: NSSize {
-        let titleString = titleOfSelectedItem ?? ""
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font ?? NSFont.systemFont(ofSize: 13)
-        ]
-        let titleSize = titleString.size(withAttributes: attrs)
-        if isBorderless {
-            return NSSize(width: max(40, titleSize.width + 16), height: 24)
+        let titleWidth: CGFloat
+        if let attributed = selectedItem?.attributedTitle, attributed.length > 0 {
+            titleWidth = ceil(attributed.size().width)
+        } else {
+            let titleString = titleOfSelectedItem ?? ""
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font ?? NSFont.systemFont(ofSize: 13)
+            ]
+            titleWidth = ceil((titleString as NSString).size(withAttributes: attrs).width)
         }
-        return NSSize(width: max(100, titleSize.width + 48), height: 36)
+        if isBorderless {
+            return NSSize(width: max(48, titleWidth + 24), height: 24)
+        }
+        return NSSize(width: max(100, titleWidth + 48), height: ConsoleControlLayout.actionHeight)
+    }
+
+    override func addItem(withTitle title: String) {
+        super.addItem(withTitle: title)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func removeAllItems() {
+        super.removeAllItems()
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
     }
 
     override func selectItem(at index: Int) {
@@ -641,8 +1319,13 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
         trackingArea = newArea
     }
 
+    override func resetCursorRects() {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     override func mouseEntered(with event: NSEvent) {
-        guard !isBlockedByMD3Dialog else { return }
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
 
         isHovered = true
     }
@@ -651,38 +1334,83 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
         isHovered = false
     }
 
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        if let existing = activeDropdown {
+            existing.close()
+            return
+        }
+        guard window != nil, let menuItems = menu?.items, !menuItems.isEmpty else {
+            super.mouseDown(with: event)
+            return
+        }
+
+        isDropdownOpen = true
+        let controller = MD3DropdownMenuController(
+            anchor: self,
+            items: menuItems,
+            selectedIndex: indexOfSelectedItem,
+            font: font ?? NSFont.systemFont(ofSize: 13, weight: .medium),
+            onSelect: { [weak self] index in
+                guard let self else { return }
+                self.selectItem(at: index)
+                if let action = self.action {
+                    NSApp.sendAction(action, to: self.target, from: self)
+                }
+            },
+            onDismiss: { [weak self] in
+                self?.activeDropdown = nil
+                self?.isDropdownOpen = false
+            }
+        )
+        activeDropdown = controller
+        controller.show()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            activeDropdown?.close()
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         if !isBorderless {
-            let isHighlighted = cell?.isHighlighted == true
-            let inset: CGFloat = isHighlighted ? 1.5 : 1.0
-            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: 8, yRadius: 8)
+            let isHighlighted = isDropdownOpen || cell?.isHighlighted == true
+            let inset: CGFloat = isHighlighted ? 1.0 : 0.0
+            let path = NSBezierPath(roundedRect: bounds.insetBy(dx: inset, dy: inset), xRadius: 10, yRadius: 10)
 
-            if isHovered {
-                MD3.surfaceContainer.setFill()
+            let fill: NSColor
+            if !isEnabled {
+                fill = MD3.onSurface.withAlphaComponent(0.06)
+            } else if isHighlighted {
+                fill = MD3.isDark ? MD3.surfaceContainer : MD3.surface
             } else {
-                MD3.surfaceContainerLow.setFill()
+                let baseFill = MD3.surfaceContainerHigh
+                fill = isHovered ? baseFill.applyingMD3StateLayer(tint: MD3.onSurface, opacity: 0.06) : baseFill
             }
+            fill.setFill()
             path.fill()
 
-            let strokeColor = isHighlighted ? MD3.primary : MD3.outlineVariant
-            let strokeWidth: CGFloat = isHighlighted ? 2.0 : 1.0
-
-            strokeColor.setStroke()
-            path.lineWidth = strokeWidth
-            path.stroke()
+            if isHighlighted && isEnabled {
+                MD3.primary.setStroke()
+                path.lineWidth = 2.0
+                path.stroke()
+            }
         }
 
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .left
+        paragraphStyle.lineBreakMode = .byTruncatingTail
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font ?? NSFont.systemFont(ofSize: 13),
-            .foregroundColor: MD3.onSurface,
+            .foregroundColor: isEnabled ? MD3.onSurface : MD3.onSurface.withAlphaComponent(0.38),
             .paragraphStyle: paragraphStyle
         ]
 
-        let textX: CGFloat = isBorderless ? 0 : 12
-        let textRightMargin: CGFloat = isBorderless ? 16 : 36
+        let textX: CGFloat = isBorderless ? 0 : 14
+        let textRightMargin: CGFloat = isBorderless ? 16 : 38
 
         // Prefer the selected item's attributed title (the rule-type popup uses it to
         // grey the Chinese half); fall back to the plain title for other popups.
@@ -707,27 +1435,23 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
             titleString.draw(in: titleRect, withAttributes: attrs)
         }
 
-        // Draw custom chevron arrow
+        // Draw custom chevron arrow (rotates upward when dropdown is open)
         let isFlipped = self.isFlipped
+        let pointsUp = isDropdownOpen
         let iconCenterX = isBorderless ? bounds.width - 6 : bounds.width - 18
         let iconCenterY = bounds.height / 2
 
         let pathArrow = NSBezierPath()
-        pathArrow.lineWidth = 1.5
+        pathArrow.lineWidth = 1.6
         pathArrow.lineCapStyle = .round
         pathArrow.lineJoinStyle = .round
 
-        if isFlipped {
-            pathArrow.move(to: NSPoint(x: iconCenterX - 4, y: iconCenterY - 2))
-            pathArrow.line(to: NSPoint(x: iconCenterX, y: iconCenterY + 2))
-            pathArrow.line(to: NSPoint(x: iconCenterX + 4, y: iconCenterY - 2))
-        } else {
-            pathArrow.move(to: NSPoint(x: iconCenterX - 4, y: iconCenterY + 2))
-            pathArrow.line(to: NSPoint(x: iconCenterX, y: iconCenterY - 2))
-            pathArrow.line(to: NSPoint(x: iconCenterX + 4, y: iconCenterY + 2))
-        }
+        let dy: CGFloat = (isFlipped ? 2 : -2) * (pointsUp ? -1 : 1)
+        pathArrow.move(to: NSPoint(x: iconCenterX - 4, y: iconCenterY - dy))
+        pathArrow.line(to: NSPoint(x: iconCenterX, y: iconCenterY + dy))
+        pathArrow.line(to: NSPoint(x: iconCenterX + 4, y: iconCenterY - dy))
 
-        MD3.onSurfaceVariant.setStroke()
+        (isDropdownOpen ? MD3.primary : MD3.onSurfaceVariant).setStroke()
         pathArrow.stroke()
     }
 
@@ -757,11 +1481,18 @@ final class MD3RadioButton: NSControl, MD3Themeable {
         }
     }
 
+    private let stateLayerView = NSView()
     private let radioOuter = NSView()
     private let radioInner = NSView()
     private let labelField = NSTextField(labelWithString: "")
 
     private var isHovered = false {
+        didSet {
+            updateColors()
+        }
+    }
+
+    private var isPressed = false {
         didSet {
             updateColors()
         }
@@ -797,6 +1528,11 @@ final class MD3RadioButton: NSControl, MD3Themeable {
         trackingArea = newArea
     }
 
+    override func resetCursorRects() {
+        guard isEnabled, !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
     override func mouseEntered(with event: NSEvent) {
         guard !isBlockedByMD3Dialog else { return }
 
@@ -807,18 +1543,28 @@ final class MD3RadioButton: NSControl, MD3Themeable {
     override func mouseExited(with event: NSEvent) {
         guard isEnabled else { return }
         isHovered = false
+        isPressed = false
     }
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
+        isPressed = true
         if !isSelected {
             isSelected = true
+            MD3Motion.animatePopIn(radioInner, fromScale: 0.25)
             sendAction(action, to: target)
         }
+        isPressed = false
     }
 
     private func setup() {
         wantsLayer = true
+        layer?.masksToBounds = false
+
+        stateLayerView.wantsLayer = true
+        stateLayerView.layer?.cornerRadius = 15
+        stateLayerView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stateLayerView)
 
         radioOuter.wantsLayer = true
         radioOuter.layer?.cornerRadius = 10
@@ -841,6 +1587,11 @@ final class MD3RadioButton: NSControl, MD3Themeable {
             radioOuter.widthAnchor.constraint(equalToConstant: 20),
             radioOuter.heightAnchor.constraint(equalToConstant: 20),
 
+            stateLayerView.centerXAnchor.constraint(equalTo: radioOuter.centerXAnchor),
+            stateLayerView.centerYAnchor.constraint(equalTo: radioOuter.centerYAnchor),
+            stateLayerView.widthAnchor.constraint(equalToConstant: 30),
+            stateLayerView.heightAnchor.constraint(equalToConstant: 30),
+
             radioInner.centerXAnchor.constraint(equalTo: radioOuter.centerXAnchor),
             radioInner.centerYAnchor.constraint(equalTo: radioOuter.centerYAnchor),
             radioInner.widthAnchor.constraint(equalToConstant: 10),
@@ -861,18 +1612,25 @@ final class MD3RadioButton: NSControl, MD3Themeable {
             alphaValue = 1.0
             if isSelected {
                 radioOuter.layer?.borderColor = MD3.primary.cgColor
-                radioOuter.layer?.backgroundColor = isHovered ? MD3.primary.withAlphaComponent(0.08).cgColor : NSColor.clear.cgColor
+                radioOuter.layer?.backgroundColor = NSColor.clear.cgColor
                 radioInner.layer?.backgroundColor = MD3.primary.cgColor
                 radioInner.isHidden = false
+                stateLayerView.layer?.backgroundColor = isPressed
+                    ? MD3.primary.withAlphaComponent(0.14).cgColor
+                    : (isHovered ? MD3.primary.withAlphaComponent(0.10).cgColor : NSColor.clear.cgColor)
             } else {
-                radioOuter.layer?.borderColor = MD3.outline.cgColor
-                radioOuter.layer?.backgroundColor = isHovered ? MD3.onSurface.withAlphaComponent(0.08).cgColor : NSColor.clear.cgColor
+                radioOuter.layer?.borderColor = (isHovered ? MD3.onSurface : MD3.onSurfaceVariant).cgColor
+                radioOuter.layer?.backgroundColor = NSColor.clear.cgColor
                 radioInner.layer?.backgroundColor = NSColor.clear.cgColor
                 radioInner.isHidden = true
+                stateLayerView.layer?.backgroundColor = isPressed
+                    ? MD3.onSurface.withAlphaComponent(0.12).cgColor
+                    : (isHovered ? MD3.onSurface.withAlphaComponent(0.08).cgColor : NSColor.clear.cgColor)
             }
             labelField.textColor = MD3.onSurface
         } else {
             alphaValue = 0.38
+            stateLayerView.layer?.backgroundColor = NSColor.clear.cgColor
             if isSelected {
                 radioOuter.layer?.borderColor = MD3.onSurface.withAlphaComponent(0.38).cgColor
                 radioInner.layer?.backgroundColor = MD3.onSurface.withAlphaComponent(0.38).cgColor

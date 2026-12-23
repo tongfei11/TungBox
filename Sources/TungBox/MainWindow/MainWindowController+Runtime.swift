@@ -190,7 +190,7 @@ extension MainWindowController {
                     )
                 }
             },
-            verifyUserAPI: { try await ClashAPI.verifyAuthentication(port: 9090) },
+            verifyUserAPI: { try await ClashAPI.verifyAuthentication(port: TungBoxConfig.userClashAPIPort) },
             applySystemProxy: { [self] enabled in
                 try await coordinator.performBlocking(for: request) { self.applySystemProxyBlocking(enabled: enabled, port: input.mixedProxyPort) }
             },
@@ -501,7 +501,7 @@ extension MainWindowController {
         if supportsIPv6 == false {
             log("[TungBox] 本机无可用 IPv6 出口，普通代理的本地 DNS 与默认节点解析临时仅使用 IPv4；保留显式 IPv6-only 设置\n")
         }
-        let clashPort = 9090
+        let clashPort = TungBoxConfig.userClashAPIPort
         var requiredPorts = [port, clashPort]
         if let lanProxyPort, !requiredPorts.contains(lanProxyPort) {
             requiredPorts.append(lanProxyPort)

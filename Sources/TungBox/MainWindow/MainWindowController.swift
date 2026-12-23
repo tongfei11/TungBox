@@ -23,6 +23,10 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var customRules: [CustomRule] = []
     /// Valid rule sets for the current subscription (loaded from disk).
     var customRuleSets: [CustomRuleSet] = []
+    /// User-defined node groups for the current subscription (loaded from disk).
+    var customNodeGroups: [CustomNodeGroup] = []
+    var customNodeGroupDialogContext: CustomNodeGroupDialogContext?
+    var isAutoGroupExpanded = false
     var pendingRuleProjection: (UUID, [[String: Any]])?
     var ruleSetApplyStatus = "已保存，待应用"
     var isApplyingRuleSets = false
@@ -58,6 +62,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var ruleSetDownloads = Set<String>()
     var nodeTileActions: [Int: (group: String, node: String)] = [:]
     var groupTestActions: [Int: String] = [:]
+    var customGroupButtonActions: [Int: () -> Void] = [:]
     var nextNodeTileTag = 1
     var selectedIndex: Int? {
         didSet {
@@ -452,12 +457,14 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
         let consoleWindow = NSWindow(
             contentRect: NSRect(origin: .zero, size: ConsoleLayout.defaultContentSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: true
         )
         consoleWindow.title = "TungBox"
         consoleWindow.titleVisibility = .hidden
+        consoleWindow.titlebarAppearsTransparent = true
+        consoleWindow.isMovableByWindowBackground = false
         consoleWindow.isReleasedWhenClosed = false
         consoleWindow.center()
         self.window = consoleWindow
@@ -468,7 +475,6 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             self?.updateBackgroundAnimationState()
             self?.refreshVisibleConsoleUI()
         }
-        configureCenteredWindowTitle()
 
         let layout = FixedSidebarLayout()
         let tabView = ConsoleTabView()
@@ -591,6 +597,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         lanPasswordVisibilityButton = nil
         nodeTileActions.removeAll()
         groupTestActions.removeAll()
+        customGroupButtonActions.removeAll()
+        customNodeGroupDialogContext?.cleanupObservers()
+        customNodeGroupDialogContext = nil
         nextNodeTileTag = 1
         nodeGroupsViewNeedsRefresh = true
         ruleRows.removeAll()
@@ -720,9 +729,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
     func setupSidebar(_ view: NSView) {
         view.wantsLayer = true
-        view.layer?.backgroundColor = MD3.surface.cgColor
+        view.layer?.backgroundColor = (MD3.isDark ? MD3.surface : MD3.surfaceContainerHigh).cgColor
         registerThemeObserver { [weak view] in
-            view?.layer?.backgroundColor = MD3.surface.cgColor
+            view?.layer?.backgroundColor = (MD3.isDark ? MD3.surface : MD3.surfaceContainerHigh).cgColor
         }
 
         let title = NSTextField(labelWithString: "TungBox")
@@ -772,11 +781,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         NSLayoutConstraint.activate([
             title.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
             title.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),
-            title.topAnchor.constraint(equalTo: view.topAnchor, constant: 26),
+            title.topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
 
             nav.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 12),
             nav.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -12),
-            nav.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 24),
+            nav.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 20),
 
             appVersionFooter.centerXAnchor.constraint(equalTo: view.centerXAnchor),
             appVersionFooter.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -20),
@@ -868,6 +877,15 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
               let targetPage = ConsolePage(rawValue: index) else { return }
         ensureTabLoaded(at: index)
         pages.selectTabViewItem(at: index)
+        if let activeView = pages.selectedTabViewItem?.view {
+            activeView.wantsLayer = true
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.0
+            fade.toValue = 1.0
+            fade.duration = 0.18
+            fade.timingFunction = MD3Motion.emphasizedDecelerate
+            activeView.layer?.add(fade, forKey: "md3PageFade")
+        }
         for button in navButtons {
             button.isSelected = (button.tag == index)
         }
@@ -1077,26 +1095,18 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         guard let contentView = window?.contentView else { return }
         toastView?.removeFromSuperview()
 
-        // 卡片容器 (右上角 / 阴影 / 圆角 / MD3 surface)
+        // MD3 Snackbar 容器 (右上角 / inverseSurface / Elevation 3 柔和阴影)
         let card = NSView()
         card.wantsLayer = true
-        card.layer?.backgroundColor = MD3.surface.cgColor
+        card.layer?.backgroundColor = MD3.inverseSurface.cgColor
         card.layer?.cornerRadius = 12
-        card.layer?.borderWidth = 1
-        card.layer?.borderColor = MD3.outlineVariant.cgColor
+        card.layer?.borderWidth = 0
         card.layer?.shadowColor = NSColor.black.cgColor
-        card.layer?.shadowOpacity = 0.18
-        card.layer?.shadowRadius = 14
-        card.layer?.shadowOffset = CGSize(width: 0, height: -3)
+        card.layer?.shadowOpacity = MD3.isDark ? 0.35 : 0.22
+        card.layer?.shadowRadius = 16
+        card.layer?.shadowOffset = CGSize(width: 0, height: -4)
         card.alphaValue = 0
         card.translatesAutoresizingMaskIntoConstraints = false
-
-        // 左侧强调色条
-        let accent = NSView()
-        accent.wantsLayer = true
-        accent.layer?.backgroundColor = style.accentColor.cgColor
-        accent.layer?.cornerRadius = 2
-        accent.translatesAutoresizingMaskIntoConstraints = false
 
         // 图标
         let iconView = NSImageView()
@@ -1107,32 +1117,26 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
         // 消息
         let label = NSTextField(labelWithString: message)
-        label.font = .systemFont(ofSize: 13, weight: .semibold)
-        label.textColor = MD3.onSurface
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textColor = MD3.inverseOnSurface
         label.lineBreakMode = .byWordWrapping
         label.maximumNumberOfLines = 3
         label.preferredMaxLayoutWidth = 280
         label.translatesAutoresizingMaskIntoConstraints = false
 
-        card.addSubview(accent)
         card.addSubview(iconView)
         card.addSubview(label)
         contentView.addSubview(card)
         toastView = card
 
         NSLayoutConstraint.activate([
-            accent.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 8),
-            accent.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            accent.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-            accent.widthAnchor.constraint(equalToConstant: 3),
-
-            iconView.leadingAnchor.constraint(equalTo: accent.trailingAnchor, constant: 10),
+            iconView.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
             iconView.centerYAnchor.constraint(equalTo: card.centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 18),
             iconView.heightAnchor.constraint(equalToConstant: 18),
 
             label.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 10),
-            label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+            label.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -16),
             label.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
             label.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
 

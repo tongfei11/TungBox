@@ -24,6 +24,30 @@ extension NSColor {
 
         return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
     }
+
+    /// Applies a Material 3 state layer (hover 8% / pressed 12%) cleanly on top of
+    /// either an opaque container color or a transparent background without darkening
+    /// transparent colors toward black.
+    func applyingMD3StateLayer(tint: NSColor, opacity: CGFloat) -> NSColor {
+        guard opacity > 0 else { return self }
+        guard let selfRGB = self.usingColorSpace(.sRGB),
+              let tintRGB = tint.usingColorSpace(.sRGB) else {
+            return self
+        }
+        if selfRGB.alphaComponent <= 0.001 {
+            return NSColor(
+                srgbRed: tintRGB.redComponent,
+                green: tintRGB.greenComponent,
+                blue: tintRGB.blueComponent,
+                alpha: opacity
+            )
+        }
+        let r = selfRGB.redComponent * (1.0 - opacity) + tintRGB.redComponent * opacity
+        let g = selfRGB.greenComponent * (1.0 - opacity) + tintRGB.greenComponent * opacity
+        let b = selfRGB.blueComponent * (1.0 - opacity) + tintRGB.blueComponent * opacity
+        let a = min(1.0, selfRGB.alphaComponent + opacity * (1.0 - selfRGB.alphaComponent))
+        return NSColor(srgbRed: r, green: g, blue: b, alpha: a)
+    }
 }
 
 // MARK: - MD3 Design System Colors
@@ -56,6 +80,8 @@ private struct MD3Palette {
     let outline: NSColor
     let outlineVariant: NSColor
     let background: NSColor
+    let inverseSurface: NSColor
+    let inverseOnSurface: NSColor
     let success: NSColor
     let successContainer: NSColor
     let onSuccessContainer: NSColor
@@ -63,72 +89,78 @@ private struct MD3Palette {
     let errorContainer: NSColor
     let onErrorContainer: NSColor
     let warning: NSColor
+    let warningContainer: NSColor
+    let onWarningContainer: NSColor
     let downloadColor: NSColor
 
     private static let srgbWhite = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
     private static let srgbBlack = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 1)
 
     static func build(isDark: Bool, scheme: MD3ColorScheme) -> MD3Palette {
-        MD3Palette(
-            primary: isDark ? scheme.darkPrimary : scheme.lightPrimary,
-            onPrimary: isDark ? scheme.darkBackground : srgbWhite,
-            primaryContainer: isDark ? scheme.darkAccent : scheme.lightAccent,
-            onPrimaryContainer: isDark ? scheme.darkPrimary : scheme.lightPrimary,
-            secondaryContainer: isDark
-                ? scheme.darkAccent.mixed(with: srgbWhite, ratio: 0.1)
-                : scheme.lightAccent.mixed(with: srgbBlack, ratio: 0.05),
-            onSecondaryContainer: isDark ? scheme.darkPrimary : scheme.lightPrimary,
-            surface: isDark ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.06) : srgbWhite,
-            onSurface: isDark
-                ? NSColor(srgbRed: 0.89, green: 0.89, blue: 0.92, alpha: 1)
-                : NSColor(srgbRed: 0.18, green: 0.20, blue: 0.24, alpha: 1),
-            surfaceContainer: isDark
-                ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.12)
-                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.04),
-            surfaceContainerLow: isDark
-                ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.08)
-                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.02),
-            surfaceContainerHigh: isDark
-                ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.16)
-                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.08),
-            surfaceContainerHighest: isDark
-                ? scheme.darkBackground.mixed(with: srgbWhite, ratio: 0.22)
-                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.12),
-            onSurfaceVariant: isDark
-                ? NSColor(srgbRed: 0.75, green: 0.76, blue: 0.80, alpha: 1)
-                : NSColor(srgbRed: 0.40, green: 0.43, blue: 0.48, alpha: 1),
-            outline: isDark
-                ? NSColor(srgbRed: 0.54, green: 0.55, blue: 0.59, alpha: 1)
-                : NSColor(srgbRed: 0.45, green: 0.46, blue: 0.51, alpha: 1),
-            outlineVariant: isDark
-                ? scheme.darkBackground.mixed(with: scheme.darkPrimary, ratio: 0.12)
-                : scheme.lightBackground.mixed(with: scheme.lightPrimary, ratio: 0.08),
-            background: isDark
-                ? scheme.darkBackground
-                : NSColor(srgbRed: 0xEC/255.0, green: 0xEC/255.0, blue: 0xEC/255.0, alpha: 1),
-            success: isDark
-                ? NSColor(srgbRed: 0.44, green: 0.81, blue: 0.55, alpha: 1)
-                : NSColor(srgbRed: 0.08, green: 0.52, blue: 0.20, alpha: 1),
-            successContainer: isDark
-                ? NSColor(srgbRed: 0.05, green: 0.28, blue: 0.12, alpha: 1)
-                : NSColor(srgbRed: 0.86, green: 0.95, blue: 0.88, alpha: 1),
-            onSuccessContainer: isDark
-                ? NSColor(srgbRed: 0.70, green: 0.94, blue: 0.76, alpha: 1)
-                : NSColor(srgbRed: 0.05, green: 0.35, blue: 0.14, alpha: 1),
-            error: isDark
-                ? NSColor(srgbRed: 1.00, green: 0.45, blue: 0.45, alpha: 1)
-                : NSColor(srgbRed: 0.75, green: 0.10, blue: 0.10, alpha: 1),
-            errorContainer: isDark
-                ? NSColor(srgbRed: 0.35, green: 0.08, blue: 0.08, alpha: 1)
-                : NSColor(srgbRed: 0.98, green: 0.88, blue: 0.88, alpha: 1),
-            onErrorContainer: isDark
-                ? NSColor(srgbRed: 1.00, green: 0.70, blue: 0.70, alpha: 1)
-                : NSColor(srgbRed: 0.45, green: 0.05, blue: 0.05, alpha: 1),
-            warning: isDark
-                ? NSColor(srgbRed: 1.00, green: 0.70, blue: 0.30, alpha: 1)
-                : NSColor(srgbRed: 0.85, green: 0.50, blue: 0.05, alpha: 1),
-            downloadColor: isDark ? NSColor(hex: 0x38BDF8) : NSColor(hex: 0x0284C7)
-        )
+        if isDark {
+            let baseBg = NSColor(hex: 0x111318).mixed(with: scheme.darkPrimary, ratio: 0.025)
+            return MD3Palette(
+                primary: scheme.darkPrimary,
+                onPrimary: scheme.darkPrimary.mixed(with: srgbBlack, ratio: 0.78),
+                primaryContainer: scheme.darkAccent,
+                onPrimaryContainer: scheme.darkPrimary.mixed(with: srgbWhite, ratio: 0.65),
+                secondaryContainer: scheme.darkAccent.mixed(with: baseBg, ratio: 0.30),
+                onSecondaryContainer: scheme.darkPrimary.mixed(with: srgbWhite, ratio: 0.72),
+                surface: NSColor(hex: 0x14161C).mixed(with: scheme.darkPrimary, ratio: 0.03),
+                onSurface: NSColor(hex: 0xE3E3E6),
+                surfaceContainer: NSColor(hex: 0x1E2128).mixed(with: scheme.darkPrimary, ratio: 0.055),
+                surfaceContainerLow: NSColor(hex: 0x181B21).mixed(with: scheme.darkPrimary, ratio: 0.04),
+                surfaceContainerHigh: NSColor(hex: 0x262A32).mixed(with: scheme.darkPrimary, ratio: 0.07),
+                surfaceContainerHighest: NSColor(hex: 0x313640).mixed(with: scheme.darkPrimary, ratio: 0.085),
+                onSurfaceVariant: NSColor(hex: 0xC4C7C5),
+                outline: NSColor(hex: 0x8E918F),
+                outlineVariant: NSColor(hex: 0x444746).mixed(with: scheme.darkPrimary, ratio: 0.08),
+                background: baseBg,
+                inverseSurface: NSColor(hex: 0xE3E3E6),
+                inverseOnSurface: NSColor(hex: 0x1F1F1F),
+                success: NSColor(hex: 0x81C995),
+                successContainer: NSColor(hex: 0x0F3D22),
+                onSuccessContainer: NSColor(hex: 0xC4EED0),
+                error: NSColor(hex: 0xF2B8B5),
+                errorContainer: NSColor(hex: 0x601410),
+                onErrorContainer: NSColor(hex: 0xF9DEDC),
+                warning: NSColor(hex: 0xFCD34D),
+                warningContainer: NSColor(hex: 0x3F2E09),
+                onWarningContainer: NSColor(hex: 0xFDE68A),
+                downloadColor: NSColor(hex: 0x38BDF8)
+            )
+        } else {
+            return MD3Palette(
+                primary: scheme.lightPrimary,
+                onPrimary: srgbWhite,
+                primaryContainer: scheme.lightAccent,
+                onPrimaryContainer: scheme.lightPrimary.mixed(with: srgbBlack, ratio: 0.50),
+                secondaryContainer: scheme.lightAccent.mixed(with: scheme.lightPrimary, ratio: 0.16),
+                onSecondaryContainer: scheme.lightPrimary.mixed(with: srgbBlack, ratio: 0.56),
+                surface: srgbWhite,
+                onSurface: NSColor(hex: 0x1F1F1F),
+                surfaceContainer: srgbWhite.mixed(with: scheme.lightPrimary, ratio: 0.055),
+                surfaceContainerLow: srgbWhite.mixed(with: scheme.lightPrimary, ratio: 0.03),
+                surfaceContainerHigh: srgbWhite.mixed(with: scheme.lightPrimary, ratio: 0.095),
+                surfaceContainerHighest: srgbWhite.mixed(with: scheme.lightPrimary, ratio: 0.135),
+                onSurfaceVariant: NSColor(hex: 0x444746),
+                outline: NSColor(hex: 0x747775).mixed(with: scheme.lightPrimary, ratio: 0.06),
+                outlineVariant: NSColor(hex: 0xC4C7C5).mixed(with: scheme.lightPrimary, ratio: 0.10),
+                background: srgbWhite.mixed(with: scheme.lightPrimary, ratio: 0.06),
+                inverseSurface: NSColor(hex: 0x303030).mixed(with: scheme.lightPrimary, ratio: 0.04),
+                inverseOnSurface: NSColor(hex: 0xF2F2F2),
+                success: NSColor(hex: 0x146C2E),
+                successContainer: NSColor(hex: 0xC4EED0),
+                onSuccessContainer: NSColor(hex: 0x072711),
+                error: NSColor(hex: 0xB3261E),
+                errorContainer: NSColor(hex: 0xF9DEDC),
+                onErrorContainer: NSColor(hex: 0x410E0B),
+                warning: NSColor(hex: 0xB45309),
+                warningContainer: NSColor(hex: 0xFEF3C7),
+                onWarningContainer: NSColor(hex: 0x451A03),
+                downloadColor: NSColor(hex: 0x0284C7)
+            )
+        }
     }
 }
 
@@ -285,6 +317,8 @@ enum MD3 {
     static var outline: NSColor { currentPalette.outline }
     static var outlineVariant: NSColor { currentPalette.outlineVariant }
     static var background: NSColor { currentPalette.background }
+    static var inverseSurface: NSColor { currentPalette.inverseSurface }
+    static var inverseOnSurface: NSColor { currentPalette.inverseOnSurface }
 
     // Status colors
     static var success: NSColor { currentPalette.success }
@@ -296,6 +330,8 @@ enum MD3 {
     static var onErrorContainer: NSColor { currentPalette.onErrorContainer }
 
     static var warning: NSColor { currentPalette.warning }
+    static var warningContainer: NSColor { currentPalette.warningContainer }
+    static var onWarningContainer: NSColor { currentPalette.onWarningContainer }
 
     /// Primary accent for download speeds & traffic across light and dark modes
     static var downloadColor: NSColor { currentPalette.downloadColor }

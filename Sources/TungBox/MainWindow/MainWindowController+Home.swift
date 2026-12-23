@@ -409,11 +409,10 @@ extension MainWindowController {
             subcard.addSubview(row)
 
             NSLayoutConstraint.activate([
-                subcard.heightAnchor.constraint(equalToConstant: 64),
                 row.leadingAnchor.constraint(equalTo: subcard.leadingAnchor, constant: 12),
                 row.trailingAnchor.constraint(equalTo: subcard.trailingAnchor, constant: -8),
-                row.topAnchor.constraint(equalTo: subcard.topAnchor, constant: 6),
-                row.bottomAnchor.constraint(equalTo: subcard.bottomAnchor, constant: -6),
+                row.topAnchor.constraint(equalTo: subcard.topAnchor, constant: 8),
+                row.bottomAnchor.constraint(equalTo: subcard.bottomAnchor, constant: -8),
                 chartView.heightAnchor.constraint(equalTo: row.heightAnchor)
             ])
 
@@ -429,7 +428,8 @@ extension MainWindowController {
         let speedStack = NSStackView(views: [uploadSub.subcard, downloadSub.subcard])
         speedStack.orientation = .vertical
         speedStack.alignment = .leading
-        speedStack.spacing = 8
+        speedStack.distribution = .fillEqually
+        speedStack.spacing = 10
         speedStack.translatesAutoresizingMaskIntoConstraints = false
         uploadSub.subcard.leadingAnchor.constraint(equalTo: speedStack.leadingAnchor).isActive = true
         uploadSub.subcard.trailingAnchor.constraint(equalTo: speedStack.trailingAnchor).isActive = true
@@ -1175,7 +1175,7 @@ extension MainWindowController {
         // TUN 守护进程是独立 sing-box 进程，clash_api 在 9091。要算 TUN 流量
         // 必须把那个端口也拉上，否则 TUN-only 时 delta 永远是 0、流量统计为 0。
         let extraPorts: [Int] = isTunRuntimeRunning() ? [TungBoxConfig.tunDaemonClashPort] : []
-        let allPorts: [Int] = [9090] + extraPorts
+        let allPorts: [Int] = [TungBoxConfig.userClashAPIPort] + extraPorts
         let proxyAPIPort = delayAPIPort()
         let selectorAPIPorts = activeSelectorAPIPorts()
         let statsTransitionID = runtimeTransitionID
@@ -1199,7 +1199,7 @@ extension MainWindowController {
                     proxiesByPort[port] = proxies
                 }
             }
-            let proxiesObj = proxiesByPort[proxyAPIPort ?? 9090]
+            let proxiesObj = proxiesByPort[proxyAPIPort ?? TungBoxConfig.userClashAPIPort]
             
             let connectionCount: Int
             if let apiConnections {
