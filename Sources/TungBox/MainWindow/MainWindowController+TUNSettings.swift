@@ -161,6 +161,7 @@ extension MainWindowController {
         textView.autoresizingMask = [.width]
         textView.textContainerInset = NSSize(width: 10, height: 8)
         textView.textColor = MD3.onSurface
+        textView.insertionPointColor = MD3.primary
         textView.backgroundColor = .clear
         textView.drawsBackground = false
         textView.string = initial
@@ -168,6 +169,7 @@ extension MainWindowController {
         registerThemeObserver { [weak scroll, weak textView] in
             scroll?.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
             textView?.textColor = MD3.onSurface
+            textView?.insertionPointColor = MD3.primary
         }
         scroll.documentView = textView
         return scroll

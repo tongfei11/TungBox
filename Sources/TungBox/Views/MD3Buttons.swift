@@ -40,6 +40,7 @@ private final class MD3HoverTooltipPanel {
 
         let bubble = NSView()
         bubble.wantsLayer = true
+        bubble.shadow = NSShadow()
         bubble.layer?.backgroundColor = MD3.inverseSurface.cgColor
         bubble.layer?.cornerRadius = 8
         bubble.layer?.shadowColor = NSColor.black.cgColor

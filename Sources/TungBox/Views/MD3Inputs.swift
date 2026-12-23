@@ -4,7 +4,7 @@ import Foundation
 // MARK: - MD3 Text Field
 
 final class MD3TextFieldCell: NSTextFieldCell {
-    var textInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
+    var textInsets = NSEdgeInsets(top: 7, left: 12, bottom: 7, right: 12)
 
     override func drawingRect(forBounds rect: NSRect) -> NSRect {
         var newRect = super.drawingRect(forBounds: rect)
@@ -13,6 +13,10 @@ final class MD3TextFieldCell: NSTextFieldCell {
         newRect.size.width -= (textInsets.left + textInsets.right)
         newRect.size.height -= (textInsets.top + textInsets.bottom)
         return newRect
+    }
+
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        drawingRect(forBounds: rect)
     }
 
     override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate anObject: Any?, start selStart: Int, length selLength: Int) {
@@ -80,9 +84,27 @@ final class MD3TextField: NSTextField, MD3Themeable {
         self.focusRingType = .none
         self.isBezeled = false
         self.drawsBackground = false
+        self.font = .systemFont(ofSize: 13)
+        self.usesSingleLineMode = true
+        self.cell?.isScrollable = true
+        self.cell?.wraps = false
 
         NotificationCenter.default.addObserver(self, selector: #selector(textFocusDidChange), name: NSControl.textDidBeginEditingNotification, object: self)
         NotificationCenter.default.addObserver(self, selector: #selector(textFocusDidChange), name: NSControl.textDidEndEditingNotification, object: self)
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            if let editor = currentEditor() as? NSTextView {
+                editor.insertionPointColor = MD3.primary
+                editor.textColor = MD3.onSurface
+            }
+            needsDisplay = true
+        }
+        return accepted
     }
 
     deinit {
@@ -109,6 +131,10 @@ final class MD3TextField: NSTextField, MD3Themeable {
     }
 
     @objc private func textFocusDidChange() {
+        if let editor = currentEditor() as? NSTextView {
+            editor.insertionPointColor = MD3.primary
+            editor.textColor = MD3.onSurface
+        }
         self.needsDisplay = true
     }
 
@@ -149,6 +175,10 @@ final class MD3TextField: NSTextField, MD3Themeable {
 
     func themeChanged() {
         updatePlaceholder()
+        if let editor = currentEditor() as? NSTextView {
+            editor.insertionPointColor = MD3.primary
+            editor.textColor = MD3.onSurface
+        }
         self.needsDisplay = true
     }
 }
@@ -953,13 +983,14 @@ private final class MD3DropdownMenuController {
 
         let card = NSView()
         card.wantsLayer = true
-        card.layer?.cornerRadius = 18
+        card.shadow = NSShadow()
+        card.layer?.cornerRadius = 16
         card.layer?.backgroundColor = (MD3.isDark ? MD3.surfaceContainerHigh : MD3.surface).cgColor
-        card.layer?.borderWidth = MD3.isDark ? 1.0 : 0
-        card.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.50).cgColor
+        card.layer?.borderWidth = 1.0
+        card.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(MD3.isDark ? 0.55 : 0.45).cgColor
         card.layer?.shadowColor = NSColor.black.cgColor
-        card.layer?.shadowOpacity = MD3.isDark ? 0.45 : 0.15
-        card.layer?.shadowRadius = 20
+        card.layer?.shadowOpacity = MD3.isDark ? 0.45 : 0.18
+        card.layer?.shadowRadius = 18
         card.layer?.shadowOffset = CGSize(width: 0, height: -6)
         card.translatesAutoresizingMaskIntoConstraints = false
         root.addSubview(card)
