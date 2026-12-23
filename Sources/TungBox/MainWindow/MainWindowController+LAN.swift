@@ -402,15 +402,40 @@ extension MainWindowController {
 
     // MARK: - Data & State Sync
 
-    func refreshLANPageIfVisible() {
+    func refreshLANPageIfVisible(forceRebuildDetail: Bool = false) {
         guard isConsoleWindowVisible, isLANPageSelected() else { return }
-        refreshLANPage()
+        refreshLANPage(forceRebuildDetail: forceRebuildDetail)
     }
 
-    func refreshLANPage() {
+    func refreshLANPage(forceRebuildDetail: Bool = false) {
         guard loadedTabIndices.contains(ConsolePage.lan.rawValue) else { return }
         rebuildLANMasterList()
-        rebuildLANDetail()
+        let selectionChanged = (lanRenderedSelection != lanSelectedItem)
+        let shouldRebuildDetail: Bool
+        if forceRebuildDetail || selectionChanged {
+            shouldRebuildDetail = true
+        } else if case .device = lanSelectedItem {
+            shouldRebuildDetail = true
+        } else {
+            shouldRebuildDetail = false
+        }
+
+        if shouldRebuildDetail {
+            rebuildLANDetail()
+        } else {
+            syncLANProxyStatusControls()
+        }
+    }
+
+    private func syncLANProxyStatusControls() {
+        guard lanRenderedSelection == .proxy else { return }
+        if let toggle = lanProxySwitch, toggle.isOn != isLANProxyEnabled {
+            toggle.setOn(isLANProxyEnabled, animated: true)
+        }
+        let targetStatus: MD3StatusChip.Status = isLANProxyEnabled ? .active : .inactive
+        if let chip = lanProxyStatusChip, chip.status != targetStatus {
+            chip.status = targetStatus
+        }
     }
 
     func refreshLANNetworkInfo(forceARP: Bool = false) {
@@ -437,7 +462,9 @@ extension MainWindowController {
                     self.lanARPTable = arp
                     self.lastLANARPProbeTime = ProcessInfo.processInfo.systemUptime
                 }
-                if addressesChanged || arp != nil {
+                if addressesChanged {
+                    self.refreshLANPageIfVisible(forceRebuildDetail: self.lanSelectedItem == .proxy)
+                } else if arp != nil {
                     self.refreshLANPageIfVisible()
                 }
             }
@@ -728,6 +755,7 @@ extension MainWindowController {
 
     private func rebuildLANDetail() {
         guard let container = lanDetailContainer else { return }
+        lanRenderedSelection = lanSelectedItem
         container.subviews.forEach { $0.removeFromSuperview() }
 
         let contentStack = NSStackView()
@@ -770,7 +798,7 @@ extension MainWindowController {
         self.lanProxyStatusChip = statusChip
 
         let toggle = MD3Switch()
-        toggle.isOn = isLANProxyEnabled
+        toggle.setOn(isLANProxyEnabled, animated: false)
         toggle.target = self
         toggle.action = #selector(lanProxySwitchToggled(_:))
         toggle.translatesAutoresizingMaskIntoConstraints = false
@@ -1276,7 +1304,7 @@ extension MainWindowController {
         let index = sender.indexOfSelectedItem
         guard lanAddresses.indices.contains(index) else { return }
         lanSelectedIP = lanAddresses[index].ip
-        refreshLANPage()
+        refreshLANPage(forceRebuildDetail: true)
     }
 
     @objc func refreshLANAddressesClicked() {
@@ -1348,7 +1376,7 @@ extension MainWindowController {
         LANSharingConfig.authEnabled = authEnabled
         LANSharingConfig.authUsername = username.isEmpty ? LANSharingConfig.defaultAuthUsername : username
 
-        refreshLANPage()
+        refreshLANPage(forceRebuildDetail: true)
         if isLANProxyEnabled {
             appendLog("[局域网] 代理设置已更新（端口 \(port)，认证：\(authEnabled ? "开" : "关")），正在重载代理核心\n")
             reconcileRuntime(reason: "更新局域网代理设置", forceRestart: true, refreshNodeDelays: false)

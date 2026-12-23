@@ -191,6 +191,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var isLANProxyEnabled: Bool { lanSharingMode == .proxy }
     var lanDeviceTracker = LANDeviceTracker()
     var lanSelectedItem: LANPageSelection = .proxy
+    var lanRenderedSelection: LANPageSelection?
     var lanAddresses: [LANInterfaceAddress] = []
     var lanSelectedIP: String?
     var lanARPTable: [String: String] = [:]
@@ -586,6 +587,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         customRuleValueStack = nil
         lanMasterListStack = nil
         lanDetailContainer = nil
+        lanRenderedSelection = nil
         lanProxySwitch = nil
         lanProxyStatusChip = nil
         lanPortField = nil

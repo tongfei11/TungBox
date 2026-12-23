@@ -360,11 +360,23 @@ final class MD3Switch: NSControl, MD3Themeable {
     }
     private var trackingArea: NSTrackingArea?
 
+    private var suppressNextAnimation = false
+
     var isOn: Bool = false {
         didSet {
+            let animate = !suppressNextAnimation
+            suppressNextAnimation = false
             guard oldValue != isOn else { return }
-            updateVisuals(animated: true)
+            updateVisuals(animated: animate)
         }
+    }
+
+    func setOn(_ on: Bool, animated: Bool) {
+        guard isOn != on else { return }
+        if !animated {
+            suppressNextAnimation = true
+        }
+        isOn = on
     }
 
     override var isEnabled: Bool {
