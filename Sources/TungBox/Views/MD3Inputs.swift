@@ -1257,15 +1257,32 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
     }
 
     override var intrinsicContentSize: NSSize {
-        let titleString = titleOfSelectedItem ?? ""
-        let attrs: [NSAttributedString.Key: Any] = [
-            .font: font ?? NSFont.systemFont(ofSize: 13)
-        ]
-        let titleSize = titleString.size(withAttributes: attrs)
-        if isBorderless {
-            return NSSize(width: max(40, titleSize.width + 16), height: 24)
+        let titleWidth: CGFloat
+        if let attributed = selectedItem?.attributedTitle, attributed.length > 0 {
+            titleWidth = ceil(attributed.size().width)
+        } else {
+            let titleString = titleOfSelectedItem ?? ""
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font ?? NSFont.systemFont(ofSize: 13)
+            ]
+            titleWidth = ceil((titleString as NSString).size(withAttributes: attrs).width)
         }
-        return NSSize(width: max(100, titleSize.width + 48), height: ConsoleControlLayout.actionHeight)
+        if isBorderless {
+            return NSSize(width: max(48, titleWidth + 24), height: 24)
+        }
+        return NSSize(width: max(100, titleWidth + 48), height: ConsoleControlLayout.actionHeight)
+    }
+
+    override func addItem(withTitle title: String) {
+        super.addItem(withTitle: title)
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
+    }
+
+    override func removeAllItems() {
+        super.removeAllItems()
+        invalidateIntrinsicContentSize()
+        needsDisplay = true
     }
 
     override func selectItem(at index: Int) {
@@ -1384,6 +1401,7 @@ final class MD3PopUpButton: NSPopUpButton, MD3Themeable {
 
         let paragraphStyle = NSMutableParagraphStyle()
         paragraphStyle.alignment = .left
+        paragraphStyle.lineBreakMode = .byTruncatingTail
 
         let attrs: [NSAttributedString.Key: Any] = [
             .font: font ?? NSFont.systemFont(ofSize: 13),
