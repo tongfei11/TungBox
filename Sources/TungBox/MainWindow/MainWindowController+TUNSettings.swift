@@ -58,19 +58,19 @@ extension MainWindowController {
         )
 
         // -------- 路由排除 --------
-        let routeExcludeLabel = settingsLabel("排除的 CIDR（每行一条；命中的目标地址绕过 TUN 直连）")
         let routeTextView = NSTextView()
         tunRouteExcludeTextView = routeTextView
         let routeScroll = makeTunMultilineTextHost(textView: routeTextView,
                                                    initial: TUNConfig.routeExclude.joined(separator: "\n"),
-                                                   height: 124)
-        let routeBlock = NSStackView(views: [routeExcludeLabel, routeScroll])
-        routeBlock.orientation = .vertical
-        routeBlock.alignment = .leading
-        routeBlock.spacing = 8
-        routeBlock.translatesAutoresizingMaskIntoConstraints = false
-        routeScroll.leadingAnchor.constraint(equalTo: routeBlock.leadingAnchor).isActive = true
-        routeScroll.trailingAnchor.constraint(equalTo: routeBlock.trailingAnchor).isActive = true
+                                                   height: 124,
+                                                   width: controlWidth)
+        let routeRow = settingsRow(
+            icon: "arrow.uturn.right",
+            title: "排除的 CIDR",
+            subtitle: "每行一条；命中的目标地址绕过 TUN 直连",
+            trailing: routeScroll,
+            alignTop: true
+        )
 
         // -------- 高级 --------
         tunEINCheckbox.title = ""
@@ -130,7 +130,7 @@ extension MainWindowController {
             ),
             settingsGroupedCard(
                 title: "路由排除",
-                rows: [routeBlock],
+                rows: [routeRow],
                 footer: "默认包含全部私有/链路本地/回环段。需要保留某条 VPN 或局域网段直连时在此追加。"
             ),
             settingsGroupedCard(
@@ -144,16 +144,17 @@ extension MainWindowController {
 
     // MARK: - 多行文本宿主（跟 DNS 那边一份独立实现，私有命名避免重复）
 
-    private func makeTunMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat) -> NSView {
+    private func makeTunMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat, width: CGFloat) -> NSView {
         let container = NSView()
         container.wantsLayer = true
-        container.layer?.cornerRadius = 12
+        container.layer?.cornerRadius = 10
         container.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
         container.layer?.borderWidth = 1
-        container.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.4).cgColor
+        container.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.35).cgColor
         container.layer?.masksToBounds = true
         container.translatesAutoresizingMaskIntoConstraints = false
         container.heightAnchor.constraint(equalToConstant: height).isActive = true
+        container.widthAnchor.constraint(equalToConstant: width).isActive = true
 
         let scroll = MD3ScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -178,7 +179,7 @@ extension MainWindowController {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainerInset = NSSize(width: 10, height: 8)
+        textView.textContainerInset = NSSize(width: 9, height: 8)
         textView.textColor = MD3.onSurface
         textView.insertionPointColor = MD3.primary
         textView.backgroundColor = .clear

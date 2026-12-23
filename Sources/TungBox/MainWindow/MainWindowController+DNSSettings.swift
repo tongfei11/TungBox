@@ -85,36 +85,34 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
             trailing: dnsFakeIPRangeField
         )
 
-        let excludesLabel = settingsLabel("跳过 Fake-IP 的域名（每行一个，使用域名后缀匹配）")
         let excludesTextView = NSTextView()
         dnsFakeIPExcludesTextView = excludesTextView
         let excludesScroll = makeMultilineTextHost(textView: excludesTextView,
                                                    initial: DNSConfig.fakeIPExcludes.joined(separator: "\n"),
-                                                   height: 116)
-        let excludesBlock = NSStackView(views: [excludesLabel, excludesScroll])
-        excludesBlock.orientation = .vertical
-        excludesBlock.alignment = .leading
-        excludesBlock.spacing = 8
-        excludesBlock.translatesAutoresizingMaskIntoConstraints = false
-        excludesScroll.leadingAnchor.constraint(equalTo: excludesBlock.leadingAnchor).isActive = true
-        excludesScroll.trailingAnchor.constraint(equalTo: excludesBlock.trailingAnchor).isActive = true
+                                                   height: 116,
+                                                   width: controlWidth)
+        let excludesRow = settingsRow(
+            icon: "line.3.horizontal.decrease.circle",
+            title: "跳过 Fake-IP 的域名",
+            subtitle: "每行一个，使用域名后缀匹配",
+            trailing: excludesScroll,
+            alignTop: true
+        )
 
         // -------- Hosts（两个子区独立，互不依赖）--------
-        let hostsCustomTitle = settingsLabel("自定义 hosts")
-        hostsCustomTitle.font = .systemFont(ofSize: 13.5, weight: .medium)
-        let customHostsLabel = dnsHintLabel("每行一条，格式 `域名=IP`；多 IP 用 ; 分隔。例：`api.local=10.0.0.5`")
         let customHostsTextView = NSTextView()
         dnsCustomHostsTextView = customHostsTextView
         let customHostsScroll = makeMultilineTextHost(textView: customHostsTextView,
                                                       initial: DNSConfig.customHosts,
-                                                      height: 108)
-        let customHostsBlock = NSStackView(views: [hostsCustomTitle, customHostsLabel, customHostsScroll])
-        customHostsBlock.orientation = .vertical
-        customHostsBlock.alignment = .leading
-        customHostsBlock.spacing = 6
-        customHostsBlock.translatesAutoresizingMaskIntoConstraints = false
-        customHostsScroll.leadingAnchor.constraint(equalTo: customHostsBlock.leadingAnchor).isActive = true
-        customHostsScroll.trailingAnchor.constraint(equalTo: customHostsBlock.trailingAnchor).isActive = true
+                                                      height: 108,
+                                                      width: controlWidth)
+        let customHostsRow = settingsRow(
+            icon: "list.bullet.rectangle",
+            title: "自定义 hosts",
+            subtitle: "每行一条，格式 域名=IP；多 IP 用 ; 分隔，例：api.local=10.0.0.5",
+            trailing: customHostsScroll,
+            alignTop: true
+        )
 
         dnsReadSystemHostsCheckbox.title = ""
         dnsReadSystemHostsCheckbox.target = self
@@ -143,12 +141,12 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
             ),
             settingsGroupedCard(
                 title: "Fake-IP",
-                rows: [fakeIPRow, rangeRow, excludesBlock],
+                rows: [fakeIPRow, rangeRow, excludesRow],
                 footer: "国内域名、私有网段、跳过列表会走真实 DNS；国外域名走 Fake-IP。"
             ),
             settingsGroupedCard(
                 title: "Hosts",
-                rows: [customHostsBlock, systemHostsRow]
+                rows: [customHostsRow, systemHostsRow]
             ),
             resetRow
         ])
@@ -156,16 +154,17 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
 
     // MARK: - 多行文本编辑器宿主
 
-    private func makeMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat, placeholder: String? = nil) -> NSView {
+    private func makeMultilineTextHost(textView: NSTextView, initial: String, height: CGFloat, width: CGFloat, placeholder: String? = nil) -> NSView {
         let container = NSView()
         container.wantsLayer = true
-        container.layer?.cornerRadius = 12
+        container.layer?.cornerRadius = 10
         container.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
         container.layer?.borderWidth = 1
-        container.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.4).cgColor
+        container.layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.35).cgColor
         container.layer?.masksToBounds = true
         container.translatesAutoresizingMaskIntoConstraints = false
         container.heightAnchor.constraint(equalToConstant: height).isActive = true
+        container.widthAnchor.constraint(equalToConstant: width).isActive = true
 
         let scroll = MD3ScrollView()
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -190,7 +189,7 @@ extension MainWindowController: NSTextViewDelegate, NSTextFieldDelegate {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainerInset = NSSize(width: 10, height: 8)
+        textView.textContainerInset = NSSize(width: 9, height: 8)
         textView.textColor = MD3.onSurface
         textView.insertionPointColor = MD3.primary
         textView.backgroundColor = .clear

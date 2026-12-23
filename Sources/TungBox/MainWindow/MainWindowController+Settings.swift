@@ -324,7 +324,7 @@ extension MainWindowController {
         return line
     }
 
-    func settingsRow(icon: String, title: String, subtitle: String? = nil, trailing: NSView) -> NSView {
+    func settingsRow(icon: String, title: String, subtitle: String? = nil, trailing: NSView, alignTop: Bool = false) -> NSView {
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
 
@@ -361,8 +361,10 @@ extension MainWindowController {
             let subLabel = NSTextField(labelWithString: subtitle)
             subLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
             subLabel.textColor = MD3.onSurfaceVariant
-            subLabel.lineBreakMode = .byTruncatingTail
-            subLabel.maximumNumberOfLines = 1
+            subLabel.lineBreakMode = .byWordWrapping
+            subLabel.maximumNumberOfLines = alignTop ? 3 : 1
+            subLabel.usesSingleLineMode = !alignTop
+            subLabel.cell?.wraps = alignTop
             subLabel.translatesAutoresizingMaskIntoConstraints = false
             registerThemeObserver { [weak subLabel] in
                 subLabel?.textColor = MD3.onSurfaceVariant
@@ -378,21 +380,39 @@ extension MainWindowController {
         container.addSubview(textStack)
         container.addSubview(trailing)
 
-        NSLayoutConstraint.activate([
-            container.heightAnchor.constraint(greaterThanOrEqualToConstant: subtitle == nil ? 44 : 52),
+        if alignTop {
+            NSLayoutConstraint.activate([
+                iconView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                iconView.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+                iconView.widthAnchor.constraint(equalToConstant: 20),
+                iconView.heightAnchor.constraint(equalToConstant: 20),
 
-            iconView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            iconView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            iconView.widthAnchor.constraint(equalToConstant: 20),
-            iconView.heightAnchor.constraint(equalToConstant: 20),
+                textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
+                textStack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+                textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -16),
+                textStack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -10),
 
-            textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
-            textStack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -16),
+                trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                trailing.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+                trailing.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10)
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                container.heightAnchor.constraint(greaterThanOrEqualToConstant: subtitle == nil ? 44 : 52),
 
-            trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            trailing.centerYAnchor.constraint(equalTo: container.centerYAnchor)
-        ])
+                iconView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                iconView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+                iconView.widthAnchor.constraint(equalToConstant: 20),
+                iconView.heightAnchor.constraint(equalToConstant: 20),
+
+                textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
+                textStack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+                textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -16),
+
+                trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                trailing.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+            ])
+        }
 
         return container
     }
