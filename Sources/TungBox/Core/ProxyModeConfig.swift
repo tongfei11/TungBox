@@ -251,15 +251,75 @@ enum ProxyModeConfig {
         return clashMode == "direct" || clashMode == "global"
     }
 
+    /// Ensures a built-in 故障转移 (Fallback) group exists for configs that were generated
+    /// before Fallback support was added. Uses sing-box's native `urltest` with high tolerance
+    /// so the active node stays sticky until it actually fails.
+    static func ensureFallbackGroup(in outbounds: [[String: Any]]) -> (outbounds: [[String: Any]], changed: Bool) {
+        let virtualTypes: Set<String> = ["selector", "urltest", "url-test", "fallback", "direct", "block", "dns"]
+        let nodeTags = outbounds.compactMap { outbound -> String? in
+            let type = (outbound["type"] as? String ?? "").lowercased()
+            guard !virtualTypes.contains(type), let tag = outbound["tag"] as? String else { return nil }
+            return tag
+        }
+        guard !nodeTags.isEmpty else { return (outbounds, false) }
+
+        var updated = outbounds
+        var changed = false
+
+        if !updated.contains(where: { ($0["tag"] as? String) == TungBoxConfig.tagFallback }) {
+            let fallbackOutbound: [String: Any] = [
+                "type": "urltest",
+                "tag": TungBoxConfig.tagFallback,
+                "outbounds": nodeTags,
+                "url": TungBoxConfig.urlTestURL,
+                "interval": TungBoxConfig.urlTestIntervalString,
+                "tolerance": TungBoxConfig.fallbackToleranceMs,
+                "idle_timeout": "10m",
+                "interrupt_exist_connections": true
+            ]
+            if let autoIdx = updated.firstIndex(where: { ($0["tag"] as? String) == TungBoxConfig.tagAuto }) {
+                updated.insert(fallbackOutbound, at: autoIdx + 1)
+            } else if let manualIdx = updated.firstIndex(where: { ($0["tag"] as? String) == TungBoxConfig.tagManual }) {
+                updated.insert(fallbackOutbound, at: manualIdx)
+            } else {
+                updated.insert(fallbackOutbound, at: 0)
+            }
+            changed = true
+        }
+
+        if let manualIdx = updated.firstIndex(where: {
+            ($0["tag"] as? String) == TungBoxConfig.tagManual && ($0["type"] as? String)?.lowercased() == "selector"
+        }) {
+            var members = updated[manualIdx]["outbounds"] as? [String] ?? []
+            if !members.contains(TungBoxConfig.tagFallback) {
+                let insertIdx = members.firstIndex(of: TungBoxConfig.tagAuto).map { $0 + 1 } ?? 0
+                members.insert(TungBoxConfig.tagFallback, at: min(insertIdx, members.count))
+                updated[manualIdx]["outbounds"] = members
+                changed = true
+            }
+        }
+
+        return (updated, changed)
+    }
+
+    static func ensureFallbackGroup(in config: [String: Any]) -> (config: [String: Any], changed: Bool) {
+        guard let outbounds = config["outbounds"] as? [[String: Any]] else { return (config, false) }
+        let result = ensureFallbackGroup(in: outbounds)
+        guard result.changed else { return (config, false) }
+        var updated = config
+        updated["outbounds"] = result.outbounds
+        return (updated, true)
+    }
+
     /// Ensure a dedicated 全局 (Global) selector exists for clash global mode.
-    /// Members are [自动选择] + all subscription nodes, defaulting to 自动选择, so the
+    /// Members are [自动选择, 故障转移] + custom groups + all subscription nodes, defaulting to 自动选择, so the
     /// user can either ride auto-select or manually pin a node for global mode. Kept
     /// in sync (members refreshed) so newly added nodes show up; never reorders the
     /// existing groups, so `preferredProxyTag` still resolves to 节点选择.
     private static func ensureGlobalSelector(in outbounds: [[String: Any]]) -> [[String: Any]] {
         let virtualTypes: Set<String> = ["selector", "urltest", "url-test", "fallback", "direct", "block", "dns"]
         let customGroupTypes: Set<String> = ["selector", "urltest"]
-        let builtInGroups: Set<String> = [TungBoxConfig.tagAuto, TungBoxConfig.tagManual, TungBoxConfig.tagGlobal]
+        let builtInGroups: Set<String> = [TungBoxConfig.tagAuto, TungBoxConfig.tagFallback, TungBoxConfig.tagManual, TungBoxConfig.tagGlobal]
         let nodeTags = outbounds.compactMap { outbound -> String? in
             let type = (outbound["type"] as? String ?? "").lowercased()
             guard !virtualTypes.contains(type), let tag = outbound["tag"] as? String else { return nil }
@@ -277,7 +337,11 @@ enum ProxyModeConfig {
         }
 
         let hasAuto = outbounds.contains { ($0["tag"] as? String) == TungBoxConfig.tagAuto }
-        let members = (hasAuto ? [TungBoxConfig.tagAuto] : []) + customGroupTags + nodeTags
+        let hasFallback = outbounds.contains { ($0["tag"] as? String) == TungBoxConfig.tagFallback }
+        let members = (hasAuto ? [TungBoxConfig.tagAuto] : [])
+            + (hasFallback ? [TungBoxConfig.tagFallback] : [])
+            + customGroupTags
+            + nodeTags
         let defaultMember = hasAuto ? TungBoxConfig.tagAuto : (nodeTags.first ?? "")
 
         var outbounds = outbounds

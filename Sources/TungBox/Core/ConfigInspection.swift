@@ -135,7 +135,7 @@ enum ConfigInspection {
         let outbounds = config["outbounds"] as? [[String: Any]] ?? []
         let nodeOutbounds = outbounds.filter { outbound in
             let type = ((outbound["type"] as? String) ?? "").lowercased()
-            return !["direct", "block", "dns", "selector", "urltest", "url-test"].contains(type)
+            return !["direct", "block", "dns", "selector", "urltest", "url-test", "fallback"].contains(type)
         }
 
         lines.append("节点分组")

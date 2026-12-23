@@ -24,6 +24,88 @@ enum SubscriptionImporter {
         var download: Int64?
         var total: Int64?
         var expiresAt: Date?
+        var suggestedName: String? = nil
+    }
+
+    /// 从 HTTP 响应头（`profile-title` / `Content-Disposition`）或订阅 URL 提取订阅名称。
+    static func parseSubscriptionName(
+        contentDisposition: String?,
+        profileTitle: String?,
+        urlString: String
+    ) -> String {
+        if let fromTitle = extractProfileTitle(profileTitle) {
+            return fromTitle
+        }
+        if let fromDisposition = extractContentDispositionFilename(contentDisposition) {
+            return fromDisposition
+        }
+        if let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            if let fragment = url.fragment?.removingPercentEncoding?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !fragment.isEmpty {
+                return cleanSubscriptionName(fragment)
+            }
+            if let host = url.host?.trimmingCharacters(in: .whitespacesAndNewlines), !host.isEmpty {
+                return host
+            }
+        }
+        return "未命名订阅"
+    }
+
+    private static func extractProfileTitle(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        let decoded: String
+        if trimmed.lowercased().hasPrefix("base64:") {
+            let encoded = String(trimmed.dropFirst("base64:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            decoded = decodeBase64(encoded) ?? trimmed
+        } else {
+            decoded = trimmed.removingPercentEncoding ?? trimmed
+        }
+        let cleaned = cleanSubscriptionName(decoded)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private static func extractContentDispositionFilename(_ raw: String?) -> String? {
+        guard let header = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !header.isEmpty else {
+            return nil
+        }
+        let parts = header.components(separatedBy: ";")
+        var fallbackFilename: String?
+        for part in parts {
+            let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
+            let lower = trimmed.lowercased()
+            if lower.hasPrefix("filename*=") {
+                var value = String(trimmed.dropFirst("filename*=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                if let range = value.range(of: "''") {
+                    value = String(value[range.upperBound...])
+                }
+                let decoded = value.removingPercentEncoding ?? value
+                let cleaned = cleanSubscriptionName(decoded)
+                if !cleaned.isEmpty { return cleaned }
+            } else if lower.hasPrefix("filename=") {
+                var value = String(trimmed.dropFirst("filename=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                value = value.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                let decoded = value.removingPercentEncoding ?? value
+                let cleaned = cleanSubscriptionName(decoded)
+                if !cleaned.isEmpty, fallbackFilename == nil {
+                    fallbackFilename = cleaned
+                }
+            }
+        }
+        return fallbackFilename
+    }
+
+    private static func cleanSubscriptionName(_ raw: String) -> String {
+        var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let knownExtensions = [".yaml", ".yml", ".json", ".txt", ".conf", ".sub"]
+        let lower = name.lowercased()
+        for ext in knownExtensions where lower.hasSuffix(ext) && name.count > ext.count {
+            name = String(name.dropLast(ext.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            break
+        }
+        return name
     }
 
     static func parseSubscriptionUserInfo(_ header: String?) -> SubscriptionUserInfo {
@@ -64,9 +146,39 @@ enum SubscriptionImporter {
     /// with real nodes (not the "skeleton" some panels return for unrecognized UAs).
     /// Also returns the standard `subscription-userinfo` header so the UI can show
     /// traffic usage / expiry.
+    static func fetchBest(urlString: String) throws -> (text: String, userAgent: String, info: SubscriptionUserInfo) {
+        var lastError: Error? = nil
+        var lastFetched: (text: String, info: SubscriptionUserInfo)? = nil
+        for ua in fallbackUserAgents {
+            do {
+                let response = try fetchWithMetadata(urlString: urlString, userAgent: ua)
+                var info = parseSubscriptionUserInfo(response.userInfoHeader)
+                info.suggestedName = parseSubscriptionName(
+                    contentDisposition: response.contentDisposition,
+                    profileTitle: response.profileTitle,
+                    urlString: urlString
+                )
+                lastFetched = (response.text, info)
+                do {
+                    let nodes = try extractNodesFromAnyFormat(response.text)
+                    if !nodes.isEmpty { return (response.text, ua, info) }
+                } catch let error as SecurityLimitError {
+                    throw error
+                } catch {
+                    // A different User-Agent may return a supported format.
+                }
+            } catch {
+                if error is SecurityLimitError { throw error }
+                lastError = error
+            }
+        }
+        if let f = lastFetched { return (f.text, fallbackUserAgents.last ?? "", f.info) }
+        throw lastError ?? NSError.user("订阅下载失败")
+    }
+
     static func fetchBest(
         urlString: String,
-        fetcher: (String, String) throws -> (String, String?) = { try fetchWithHeader(urlString: $0, userAgent: $1) }
+        fetcher: (String, String) throws -> (String, String?)
     ) throws -> (text: String, userAgent: String, info: SubscriptionUserInfo) {
         var lastError: Error? = nil
         var lastFetched: (text: String, info: SubscriptionUserInfo)? = nil
@@ -97,6 +209,7 @@ enum SubscriptionImporter {
         var nodeCount: Int
         var userAgent: String
         var info: SubscriptionUserInfo
+        var resolvedName: String
     }
 
     /// Validate and generate the configuration before the UI saves a new subscription.
@@ -108,12 +221,31 @@ enum SubscriptionImporter {
         let fetched = try fetcher(urlString)
         let nodes = try extractNodes(from: fetched.text)
         guard !nodes.isEmpty else { throw NSError.user("订阅中没有可用节点，请检查订阅地址或稍后重试。") }
-        let config = try singBoxConfig(from: fetched.text, profileName: profileName)
-        return PreparedAddition(config: config, nodeCount: nodes.count, userAgent: fetched.userAgent, info: fetched.info)
+        let trimmedName = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedName: String
+        if !trimmedName.isEmpty {
+            resolvedName = trimmedName
+        } else if let suggested = fetched.info.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !suggested.isEmpty {
+            resolvedName = suggested
+        } else {
+            resolvedName = parseSubscriptionName(contentDisposition: nil, profileTitle: nil, urlString: urlString)
+        }
+        let config = try singBoxConfig(from: fetched.text, profileName: resolvedName)
+        return PreparedAddition(
+            config: config,
+            nodeCount: nodes.count,
+            userAgent: fetched.userAgent,
+            info: fetched.info,
+            resolvedName: resolvedName
+        )
     }
 
-    /// fetch 的内部版本，同时返回响应里的 `subscription-userinfo`。
-    private static func fetchWithHeader(urlString: String, userAgent: String) throws -> (text: String, header: String?) {
+    /// fetch 的内部版本，同时返回响应里的 `subscription-userinfo`、`content-disposition` 和 `profile-title`。
+    private static func fetchWithMetadata(
+        urlString: String,
+        userAgent: String
+    ) throws -> (text: String, userInfoHeader: String?, contentDisposition: String?, profileTitle: String?) {
         guard let url = URL(string: urlString.trimmingCharacters(in: .whitespacesAndNewlines)),
               ["http", "https"].contains(url.scheme?.lowercased()) else {
             throw NSError.user("订阅地址必须是 http 或 https URL")
@@ -128,10 +260,14 @@ enum SubscriptionImporter {
         guard let text = String(data: data, encoding: .utf8) else {
             throw NSError.user("订阅内容不是 UTF-8 文本")
         }
-        // 响应头大小写不敏感；标准 key 是 subscription-userinfo
-        let header = http?.value(forHTTPHeaderField: "subscription-userinfo")
+        // 响应头大小写不敏感；标准 key 是 subscription-userinfo / content-disposition / profile-title
+        let userInfoHeader = http?.value(forHTTPHeaderField: "subscription-userinfo")
             ?? http?.value(forHTTPHeaderField: "Subscription-Userinfo")
-        return (text, header)
+        let contentDisposition = http?.value(forHTTPHeaderField: "content-disposition")
+            ?? http?.value(forHTTPHeaderField: "Content-Disposition")
+        let profileTitle = http?.value(forHTTPHeaderField: "profile-title")
+            ?? http?.value(forHTTPHeaderField: "Profile-Title")
+        return (text, userInfoHeader, contentDisposition, profileTitle)
     }
 
     static func fetch(urlString: String, userAgent: String = "sing-box/1.14.2") throws -> String {
@@ -272,9 +408,18 @@ enum SubscriptionImporter {
                 "idle_timeout": "10m",
                 "interrupt_exist_connections": true
             ], [
+                "type": "urltest",
+                "tag": TungBoxConfig.tagFallback,
+                "outbounds": nodeTags,
+                "url": TungBoxConfig.urlTestURL,
+                "interval": TungBoxConfig.urlTestIntervalString,
+                "tolerance": TungBoxConfig.fallbackToleranceMs,
+                "idle_timeout": "10m",
+                "interrupt_exist_connections": true
+            ], [
                 "type": "selector",
                 "tag": TungBoxConfig.tagManual,
-                "outbounds": [TungBoxConfig.tagAuto] + nodeTags,
+                "outbounds": [TungBoxConfig.tagAuto, TungBoxConfig.tagFallback] + nodeTags,
                 "default": TungBoxConfig.tagAuto,
                 "interrupt_exist_connections": true
             ]] + nodes + [
@@ -426,7 +571,7 @@ enum SubscriptionImporter {
     }
 
     private static func uniqueTag(_ tag: String, seen: Set<String>) -> String {
-        let reserved = Set([TungBoxConfig.tagAuto, TungBoxConfig.tagManual, TungBoxConfig.tagDirect, TungBoxConfig.tagBlock])
+        let reserved = Set([TungBoxConfig.tagAuto, TungBoxConfig.tagFallback, TungBoxConfig.tagManual, TungBoxConfig.tagDirect, TungBoxConfig.tagBlock])
         guard seen.contains(tag) || reserved.contains(tag) else { return tag }
 
         var index = 2
@@ -456,9 +601,19 @@ enum SubscriptionImporter {
                 "interrupt_exist_connections": true
             ],
             [
+                "type": "urltest",
+                "tag": TungBoxConfig.tagFallback,
+                "outbounds": nodeTags,
+                "url": TungBoxConfig.urlTestURL,
+                "interval": TungBoxConfig.urlTestIntervalString,
+                "tolerance": TungBoxConfig.fallbackToleranceMs,
+                "idle_timeout": "10m",
+                "interrupt_exist_connections": true
+            ],
+            [
                 "type": "selector",
                 "tag": TungBoxConfig.tagManual,
-                "outbounds": [TungBoxConfig.tagAuto] + nodeTags,
+                "outbounds": [TungBoxConfig.tagAuto, TungBoxConfig.tagFallback] + nodeTags,
                 "default": TungBoxConfig.tagAuto,
                 "interrupt_exist_connections": true
             ]

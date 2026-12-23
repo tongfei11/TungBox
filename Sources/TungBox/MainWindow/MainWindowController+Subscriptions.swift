@@ -56,14 +56,6 @@ extension MainWindowController {
             action: #selector(importSubscriptionFileClicked)
         )
 
-        let deleteButton = MD3Button.makeIconButton(
-            symbol: "trash",
-            tooltip: "删除选中订阅",
-            style: .iconDestructive,
-            target: self,
-            action: #selector(deleteSubscriptionClicked)
-        )
-
         let addButton = MD3Button.makeIconButton(
             symbol: "plus",
             tooltip: "添加订阅",
@@ -72,7 +64,7 @@ extension MainWindowController {
             action: #selector(addSubscriptionClicked)
         )
 
-        let buttons = NSStackView(views: [importClipboardButton, importFileButton, deleteButton, addButton])
+        let buttons = NSStackView(views: [importClipboardButton, importFileButton, addButton])
         buttons.orientation = .horizontal
         buttons.spacing = 10
         buttons.edgeInsets = NSEdgeInsetsZero
@@ -162,55 +154,79 @@ extension MainWindowController {
         subscriptionTable.isHidden = subscriptions.isEmpty
     }
 
-    @objc func addSubscriptionClicked() {
-        let nameField = MD3TextField()
-        nameField.placeholderString = "订阅名称 (如: Xboard)"
-        nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.widthAnchor.constraint(equalToConstant: 412).isActive = true
-        nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+    private func makeSubscriptionFormContainer(
+        fields: [(title: String, field: MD3TextField)]
+    ) -> NSView {
+        func sectionLabel(_ title: String) -> NSTextField {
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 13, weight: .bold)
+            label.textColor = MD3.primary
+            label.translatesAutoresizingMaskIntoConstraints = false
+            registerThemeObserver { [weak label] in label?.textColor = MD3.primary }
+            return label
+        }
 
-        let urlField = MD3TextField()
-        urlField.placeholderString = "https://..."
-        urlField.translatesAutoresizingMaskIntoConstraints = false
-        urlField.widthAnchor.constraint(equalToConstant: 412).isActive = true
-        urlField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
-
-        let stack = NSStackView(views: [nameField, urlField])
+        let stack = NSStackView()
         stack.orientation = .vertical
-        stack.spacing = 12
+        stack.spacing = 6
         stack.alignment = .leading
         stack.translatesAutoresizingMaskIntoConstraints = false
+
+        for (offset, item) in fields.enumerated() {
+            let label = sectionLabel(item.title)
+            item.field.translatesAutoresizingMaskIntoConstraints = false
+            item.field.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+            stack.addArrangedSubview(label)
+            stack.addArrangedSubview(item.field)
+            item.field.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            if offset < fields.count - 1 {
+                stack.setCustomSpacing(12, after: item.field)
+            }
+        }
 
         let container = NSView()
         container.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
-        
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             stack.topAnchor.constraint(equalTo: container.topAnchor),
             stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            container.widthAnchor.constraint(equalToConstant: 432),
-            container.heightAnchor.constraint(equalToConstant: 84)
+            container.widthAnchor.constraint(equalToConstant: 432)
+        ])
+        return container
+    }
+
+    private func presentAddSubscriptionDialog(
+        title: String = "添加订阅",
+        message: String = "请输入订阅配置 URL，名称留空将自动获取。",
+        prefilledURL: String = ""
+    ) {
+        let urlField = MD3TextField()
+        urlField.stringValue = prefilledURL
+        urlField.placeholderString = "https://..."
+
+        let nameField = MD3TextField()
+        nameField.placeholderString = "留空则自动获取 (如: TUNGCLOUD)"
+
+        let container = makeSubscriptionFormContainer(fields: [
+            ("订阅链接", urlField),
+            ("订阅名称（选填）", nameField)
         ])
 
         let dialog = showMD3Dialog(
-            title: "添加订阅",
-            message: "请输入新订阅的名称和配置 URL。",
+            title: title,
+            message: message,
             customView: container
         )
-        
-        dialog.window?.initialFirstResponder = nameField
-        
+
+        dialog.window?.initialFirstResponder = prefilledURL.isEmpty ? urlField : nameField
+
         dialog.onConfirm = { [weak self, weak nameField, weak urlField, weak dialog] in
             guard let self = self else { return }
             let name = nameField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let url = urlField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            
-            guard !name.isEmpty else {
-                self.showError(NSError.user("订阅名称不能为空"))
-                return
-            }
+
             guard !url.isEmpty else {
                 self.showError(NSError.user("订阅 URL 不能为空"))
                 return
@@ -235,7 +251,7 @@ extension MainWindowController {
                         showFailure("未能获取可用节点，请检查订阅地址或稍后重试。")
                     case .success(let prepared):
                         let subscription = Subscription(
-                            id: UUID(), name: name, url: url, profileID: nil, updatedAt: nil
+                            id: UUID(), name: prepared.resolvedName, url: url, profileID: nil, updatedAt: nil
                         )
                         var validated = subscription
                         validated.upload = prepared.info.upload
@@ -256,10 +272,14 @@ extension MainWindowController {
                 }
             }
         }
-        
+
         dialog.onCancel = { [weak dialog] in
             dialog?.dismiss()
         }
+    }
+
+    @objc func addSubscriptionClicked() {
+        presentAddSubscriptionDialog()
     }
 
     @objc func refreshAllSubscriptionsClicked() {
@@ -278,39 +298,24 @@ extension MainWindowController {
             showError(NSError.user("请先选择一个订阅"))
             return
         }
+        editSubscription(at: index)
+    }
+
+    func editSubscription(at index: Int) {
+        guard subscriptions.indices.contains(index) else { return }
         let subscription = subscriptions[index]
 
         let nameField = MD3TextField()
         nameField.stringValue = subscription.name
         nameField.placeholderString = "订阅名称"
-        nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.widthAnchor.constraint(equalToConstant: 412).isActive = true
-        nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let urlField = MD3TextField()
         urlField.stringValue = subscription.url
         urlField.placeholderString = "https://..."
-        urlField.translatesAutoresizingMaskIntoConstraints = false
-        urlField.widthAnchor.constraint(equalToConstant: 412).isActive = true
-        urlField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
-        let stack = NSStackView(views: [nameField, urlField])
-        stack.orientation = .vertical
-        stack.spacing = 12
-        stack.alignment = .leading
-        stack.translatesAutoresizingMaskIntoConstraints = false
-
-        let container = NSView()
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(stack)
-        
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: container.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            container.widthAnchor.constraint(equalToConstant: 432),
-            container.heightAnchor.constraint(equalToConstant: 84)
+        let container = makeSubscriptionFormContainer(fields: [
+            ("订阅名称", nameField),
+            ("订阅链接", urlField)
         ])
 
         let dialog = showMD3Dialog(
@@ -318,14 +323,14 @@ extension MainWindowController {
             message: "请修改订阅的名称或配置 URL。",
             customView: container
         )
-        
+
         dialog.window?.initialFirstResponder = nameField
-        
+
         dialog.onConfirm = { [weak self, weak nameField, weak urlField, weak dialog] in
             guard let self = self else { return }
             let name = nameField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let url = urlField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            
+
             guard !name.isEmpty else {
                 self.showError(NSError.user("订阅名称不能为空"))
                 return
@@ -334,25 +339,37 @@ extension MainWindowController {
                 self.showError(NSError.user("订阅 URL 不能为空"))
                 return
             }
+            guard let currentIndex = self.subscriptions.firstIndex(where: { $0.id == subscription.id }) else {
+                dialog?.dismiss()
+                return
+            }
 
+            let urlChanged = self.subscriptions[currentIndex].url != url
             self.subscriptionRefreshTracker.invalidate(subscriptionID: subscription.id)
-            var updated = subscription
+            var updated = self.subscriptions[currentIndex]
             updated.name = name
             updated.url = url
-            updated.lastError = nil
-            updated.upload = nil
-            updated.download = nil
-            updated.total = nil
-            updated.expiresAt = nil
-            self.subscriptions[index] = updated
+            if urlChanged {
+                updated.lastError = nil
+                updated.upload = nil
+                updated.download = nil
+                updated.total = nil
+                updated.expiresAt = nil
+            }
+            self.subscriptions[currentIndex] = updated
             self.store.saveSubscriptions(self.subscriptions)
             self.subscriptionTable.reloadData()
-            refreshSubscriptionEmptyState()
-            refreshSubscriptionBadge()
-            self.refreshSubscription(at: index)
+            self.refreshSubscriptionEmptyState()
+            self.refreshSubscriptionBadge()
+            if self.currentSubscription()?.id == subscription.id {
+                self.refreshNodeGroupsView()
+            }
+            if urlChanged {
+                self.refreshSubscription(at: currentIndex)
+            }
             dialog?.dismiss()
         }
-        
+
         dialog.onCancel = { [weak dialog] in
             dialog?.dismiss()
         }
@@ -360,6 +377,11 @@ extension MainWindowController {
 
     @objc func deleteSubscriptionClicked() {
         guard let index = selectedSubscriptionIndex, subscriptions.indices.contains(index) else { return }
+        deleteSubscription(at: index)
+    }
+
+    func deleteSubscription(at index: Int) {
+        guard subscriptions.indices.contains(index) else { return }
         let activeID = currentSubscription()?.id
         let removed = subscriptions[index]
         subscriptionRefreshTracker.invalidate(subscriptionID: removed.id)
@@ -784,41 +806,11 @@ extension MainWindowController {
 
         // URL in clipboard → pre-fill add dialog
         if let url = URL(string: text), ["http", "https"].contains(url.scheme?.lowercased()) {
-            let nameField = MD3TextField()
-            nameField.placeholderString = "订阅名称 (如: 机场名)"
-            nameField.translatesAutoresizingMaskIntoConstraints = false
-            nameField.widthAnchor.constraint(equalToConstant: 412).isActive = true
-            nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
-
-            let urlField = MD3TextField()
-            urlField.stringValue = text
-            urlField.translatesAutoresizingMaskIntoConstraints = false
-            urlField.widthAnchor.constraint(equalToConstant: 412).isActive = true
-            urlField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
-
-            let stack = NSStackView(views: [nameField, urlField])
-            stack.orientation = .vertical; stack.spacing = 12; stack.alignment = .leading
-            stack.translatesAutoresizingMaskIntoConstraints = false
-            let container = NSView()
-            container.translatesAutoresizingMaskIntoConstraints = false
-            container.addSubview(stack)
-            NSLayoutConstraint.activate([
-                stack.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-                stack.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-                stack.topAnchor.constraint(equalTo: container.topAnchor),
-                stack.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-                container.widthAnchor.constraint(equalToConstant: 432),
-                container.heightAnchor.constraint(equalToConstant: 84)
-            ])
-
-            let dialog = showMD3Dialog(title: "从剪贴板添加", message: "检测到剪贴板内容是订阅链接。", customView: container)
-            dialog.window?.initialFirstResponder = nameField
-            dialog.onConfirm = { [weak self, weak nameField, weak urlField, weak dialog] in
-                guard let self, let n = nameField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty,
-                      let u = urlField?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty else { return }
-                self.addSubscription(name: n, url: u); dialog?.dismiss()
-            }
-            dialog.onCancel = { [weak dialog] in dialog?.dismiss() }
+            presentAddSubscriptionDialog(
+                title: "从剪贴板添加",
+                message: "检测到剪贴板内容是订阅链接，名称留空将自动获取。",
+                prefilledURL: text
+            )
             return
         }
 

@@ -138,6 +138,9 @@ extension MainWindowController {
             : TungBoxConfig.tagManual
         menu.addItem(proxyGroupMenu(title: "代理", group: primaryProxyGroup, includeActiveSubgroupPicker: true))
         menu.addItem(proxyGroupMenu(title: "自动选择", group: TungBoxConfig.tagAuto))
+        if nodeGroups.contains(where: { $0.tag == TungBoxConfig.tagFallback }) {
+            menu.addItem(proxyGroupMenu(title: "故障转移", group: TungBoxConfig.tagFallback))
+        }
 
         menu.addItem(.separator())
         
@@ -166,7 +169,7 @@ extension MainWindowController {
         let groupInfo = nodeGroups.first { $0.tag == group }
         let members = groupInfo?.members ?? []
         let groupType = groupInfo?.type.lowercased() ?? ""
-        let isReadOnly = (group == TungBoxConfig.tagAuto)
+        let isReadOnly = (group == TungBoxConfig.tagAuto || group == TungBoxConfig.tagFallback)
             || ["urltest", "url-test", "fallback"].contains(groupType)
 
         let width = members.map { (trayProxyNodeTitle(for: $0).string + " (9999 ms)" as NSString)
@@ -185,6 +188,7 @@ extension MainWindowController {
         if includeActiveSubgroupPicker,
            let currentMember = groupInfo?.current,
            currentMember != TungBoxConfig.tagAuto,
+           currentMember != TungBoxConfig.tagFallback,
            currentMember != group,
            let activeSubgroup = nodeGroups.first(where: { $0.tag == currentMember }) {
             let subMenuItem = proxyGroupMenu(

@@ -158,7 +158,7 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
     let titleLabel = NSTextField(labelWithString: "")
     let updatedAtPill = NSView()
     let updatedAtLabel = NSTextField(labelWithString: "")
-    let refreshButton = SubscriptionRefreshButton()
+    let menuButton = SubscriptionRefreshButton()
     let switchButton = MD3Button()
     let activeStatusLabel = CenteredPillLabel(labelWithString: "使用中")
 
@@ -184,13 +184,11 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
 
     var isSelected = false { didSet { updateColors() } }
     var isHovered = false { didSet { updateColors() } }
-    var isRefreshing = false {
-        didSet {
-            if isRefreshing { startRefreshSpin() } else { stopRefreshSpin() }
-        }
-    }
+    var isRefreshing = false
     var onClick: (() -> Void)?
     var onRefresh: (() -> Void)?
+    var onEdit: (() -> Void)?
+    var onDelete: (() -> Void)?
     var onSwitch: (() -> Void)?
     private var trackingArea: NSTrackingArea?
 
@@ -248,15 +246,16 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         updatedAtLabel.translatesAutoresizingMaskIntoConstraints = false
         updatedAtPill.addSubview(updatedAtLabel)
 
-        refreshButton.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "刷新")
-        refreshButton.isBordered = false
-        refreshButton.bezelStyle = .regularSquare
-        refreshButton.imageScaling = .scaleProportionallyDown
-        refreshButton.translatesAutoresizingMaskIntoConstraints = false
-        refreshButton.wantsLayer = true
-        refreshButton.layer?.cornerRadius = 13
-        refreshButton.target = self
-        refreshButton.action = #selector(refreshClicked)
+        menuButton.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "更多操作")
+        menuButton.toolTip = "更多操作"
+        menuButton.isBordered = false
+        menuButton.bezelStyle = .regularSquare
+        menuButton.imageScaling = .scaleProportionallyDown
+        menuButton.translatesAutoresizingMaskIntoConstraints = false
+        menuButton.wantsLayer = true
+        menuButton.layer?.cornerRadius = 13
+        menuButton.target = self
+        menuButton.action = #selector(menuButtonClicked)
 
         linkIconView.image = NSImage(systemSymbolName: "link", accessibilityDescription: nil)
         linkIconView.translatesAutoresizingMaskIntoConstraints = false
@@ -348,7 +347,7 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
 
         card.addSubview(titleLabel)
         card.addSubview(updatedAtPill)
-        card.addSubview(refreshButton)
+        card.addSubview(menuButton)
         card.addSubview(domainStack)
         card.addSubview(trafficBox)
         card.addSubview(expireRow)
@@ -387,13 +386,13 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
             titleLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
             titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: updatedAtPill.leadingAnchor, constant: -8),
 
-            refreshButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            refreshButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            refreshButton.widthAnchor.constraint(equalToConstant: 26),
-            refreshButton.heightAnchor.constraint(equalToConstant: 26),
+            menuButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+            menuButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+            menuButton.widthAnchor.constraint(equalToConstant: 26),
+            menuButton.heightAnchor.constraint(equalToConstant: 26),
 
             updatedAtPill.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
-            updatedAtPill.trailingAnchor.constraint(equalTo: refreshButton.leadingAnchor, constant: -6),
+            updatedAtPill.trailingAnchor.constraint(equalTo: menuButton.leadingAnchor, constant: -6),
             updatedAtPill.heightAnchor.constraint(equalToConstant: 22),
 
             updatedAtLabel.leadingAnchor.constraint(equalTo: updatedAtPill.leadingAnchor, constant: 8),
@@ -460,40 +459,63 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         onSwitch?()
     }
 
-    @objc private func refreshClicked() {
+    func makeActionMenu() -> NSMenu {
+        let menu = NSMenu()
+
+        let refreshItem = NSMenuItem(title: "刷新", action: #selector(menuRefreshClicked), keyEquivalent: "")
+        refreshItem.target = self
+        refreshItem.isEnabled = !isRefreshing
+        if let icon = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "刷新") {
+            icon.isTemplate = true
+            refreshItem.image = icon
+        }
+        menu.addItem(refreshItem)
+
+        let editItem = NSMenuItem(title: "编辑", action: #selector(menuEditClicked), keyEquivalent: "")
+        editItem.target = self
+        if let icon = NSImage(systemSymbolName: "pencil", accessibilityDescription: "编辑") {
+            icon.isTemplate = true
+            editItem.image = icon
+        }
+        menu.addItem(editItem)
+
+        menu.addItem(.separator())
+
+        let deleteItem = NSMenuItem(title: "删除", action: #selector(menuDeleteClicked), keyEquivalent: "")
+        deleteItem.target = self
+        deleteItem.attributedTitle = NSAttributedString(
+            string: "删除",
+            attributes: [.foregroundColor: MD3.error, .font: NSFont.menuFont(ofSize: 0)]
+        )
+        if let icon = NSImage(systemSymbolName: "trash", accessibilityDescription: "删除") {
+            icon.isTemplate = true
+            deleteItem.image = icon
+        }
+        menu.addItem(deleteItem)
+
+        return menu
+    }
+
+    @objc private func menuButtonClicked() {
+        let menu = makeActionMenu()
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -4), in: menuButton)
+    }
+
+    @objc func menuRefreshClicked() {
         guard !isRefreshing else { return }
         isRefreshing = true
         onRefresh?()
-        // 即便上层瞬间完成也至少转一圈，避免动画一闪而过感觉没反应
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             self?.isRefreshing = false
         }
     }
 
-    private func startRefreshSpin() {
-        guard let layer = refreshButton.layer, layer.bounds.width > 0 else { return }
-        // NSView 的 backing layer 在 macOS 上 anchorPoint 默认是 (0, 0) ——
-        // transform.rotation.z 会绕左下角转，导致图标在按钮区域内绕大圈跑。
-        // 把 anchorPoint 移到中心，同时把 position 同步偏移，保证视觉 frame 不动。
-        if layer.anchorPoint != CGPoint(x: 0.5, y: 0.5) {
-            let oldAnchor = layer.anchorPoint
-            let dx = (0.5 - oldAnchor.x) * layer.bounds.width
-            let dy = (0.5 - oldAnchor.y) * layer.bounds.height
-            layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            layer.position = CGPoint(x: layer.position.x + dx, y: layer.position.y + dy)
-        }
-        layer.removeAnimation(forKey: "spin")
-        let spin = CABasicAnimation(keyPath: "transform.rotation.z")
-        spin.fromValue = 0
-        spin.toValue = -CGFloat.pi * 2
-        spin.duration = 0.9
-        spin.repeatCount = .infinity
-        spin.isRemovedOnCompletion = false
-        layer.add(spin, forKey: "spin")
+    @objc func menuEditClicked() {
+        onEdit?()
     }
 
-    private func stopRefreshSpin() {
-        refreshButton.layer?.removeAnimation(forKey: "spin")
+    @objc func menuDeleteClicked() {
+        onDelete?()
     }
 
     func configure(with sub: Subscription, selected: Bool, active: Bool = false) {
@@ -597,8 +619,8 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         updatedAtPill.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
         updatedAtLabel.textColor = MD3.onSurfaceVariant
 
-        refreshButton.layer?.backgroundColor = MD3.secondaryContainer.cgColor
-        refreshButton.contentTintColor = MD3.onSecondaryContainer
+        menuButton.layer?.backgroundColor = MD3.secondaryContainer.cgColor
+        menuButton.contentTintColor = MD3.onSecondaryContainer
 
         trafficBox.layer?.backgroundColor = isDark
             ? MD3.surfaceContainer.cgColor
@@ -686,13 +708,32 @@ final class MD3SubscriptionCellView: NSTableCellView, MD3Themeable {
         ])
     }
 
-    func configure(leftSub: Subscription?, leftSelected: Bool, rightSub: Subscription?, rightSelected: Bool, leftClick: (() -> Void)?, rightClick: (() -> Void)?, leftRefresh: (() -> Void)? = nil, rightRefresh: (() -> Void)? = nil, leftActive: Bool = false, rightActive: Bool = false, leftSwitch: (() -> Void)? = nil, rightSwitch: (() -> Void)? = nil) {
+    func configure(
+        leftSub: Subscription?,
+        leftSelected: Bool,
+        rightSub: Subscription?,
+        rightSelected: Bool,
+        leftClick: (() -> Void)?,
+        rightClick: (() -> Void)?,
+        leftRefresh: (() -> Void)? = nil,
+        rightRefresh: (() -> Void)? = nil,
+        leftEdit: (() -> Void)? = nil,
+        rightEdit: (() -> Void)? = nil,
+        leftDelete: (() -> Void)? = nil,
+        rightDelete: (() -> Void)? = nil,
+        leftActive: Bool = false,
+        rightActive: Bool = false,
+        leftSwitch: (() -> Void)? = nil,
+        rightSwitch: (() -> Void)? = nil
+    ) {
         if let left = leftSub {
             leftItem.isHidden = false
             leftItem.configure(with: left, selected: leftSelected, active: leftActive)
             leftItem.onSwitch = leftSwitch
             leftItem.onClick = leftClick
             leftItem.onRefresh = leftRefresh
+            leftItem.onEdit = leftEdit
+            leftItem.onDelete = leftDelete
         } else {
             leftItem.isHidden = true
         }
@@ -703,6 +744,8 @@ final class MD3SubscriptionCellView: NSTableCellView, MD3Themeable {
             rightItem.onSwitch = rightSwitch
             rightItem.onClick = rightClick
             rightItem.onRefresh = rightRefresh
+            rightItem.onEdit = rightEdit
+            rightItem.onDelete = rightDelete
         } else {
             rightItem.isHidden = true
         }

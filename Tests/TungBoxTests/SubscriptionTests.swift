@@ -47,6 +47,59 @@ final class SubscriptionTests: XCTestCase {
         XCTAssertEqual(retried.nodeCount, 1)
     }
 
+    func testAutoSubscriptionNameParsingAndFallbackGroupGeneration() throws {
+        XCTAssertEqual(
+            SubscriptionImporter.parseSubscriptionName(
+                contentDisposition: "attachment; filename*=UTF-8''TUNGCLOUD",
+                profileTitle: nil,
+                urlString: "https://tungcloud.vip/sub"
+            ),
+            "TUNGCLOUD"
+        )
+        XCTAssertEqual(
+            SubscriptionImporter.parseSubscriptionName(
+                contentDisposition: "attachment; filename=\"MyAirport.yaml\"",
+                profileTitle: nil,
+                urlString: "https://example.com/sub"
+            ),
+            "MyAirport"
+        )
+        XCTAssertEqual(
+            SubscriptionImporter.parseSubscriptionName(
+                contentDisposition: nil,
+                profileTitle: "base64:VFVOR0NMT1VE",
+                urlString: "https://tungcloud.vip/sub"
+            ),
+            "TUNGCLOUD"
+        )
+        XCTAssertEqual(
+            SubscriptionImporter.parseSubscriptionName(
+                contentDisposition: nil,
+                profileTitle: nil,
+                urlString: "https://tungcloud.vip/sub"
+            ),
+            "tungcloud.vip"
+        )
+
+        var info = SubscriptionImporter.SubscriptionUserInfo()
+        info.suggestedName = "TUNGCLOUD"
+        let prepared = try SubscriptionImporter.prepareAddition(
+            urlString: "https://tungcloud.vip/sub",
+            profileName: "",
+            fetcher: { _ in (self.sampleYAML, "ClashMeta", info) }
+        )
+        XCTAssertEqual(prepared.resolvedName, "TUNGCLOUD")
+
+        let config = try XCTUnwrap(ConfigCodec.parseObject(from: prepared.config))
+        let outbounds = try XCTUnwrap(config["outbounds"] as? [[String: Any]])
+        let fallback = try XCTUnwrap(outbounds.first(where: { ($0["tag"] as? String) == TungBoxConfig.tagFallback }))
+        XCTAssertEqual(fallback["type"] as? String, "urltest")
+        XCTAssertEqual(fallback["tolerance"] as? Int, TungBoxConfig.fallbackToleranceMs)
+        let manual = try XCTUnwrap(outbounds.first(where: { ($0["tag"] as? String) == TungBoxConfig.tagManual }))
+        let manualMembers = manual["outbounds"] as? [String] ?? []
+        XCTAssertEqual(Array(manualMembers.prefix(2)), [TungBoxConfig.tagAuto, TungBoxConfig.tagFallback])
+    }
+
     func testSelectionIndexPreservesActiveIdentityAndFallsBackToFirstUsable() {
         let profile = UUID()
         let first = Subscription(id: UUID(), name: "A", url: "https://example.com/a", profileID: profile)

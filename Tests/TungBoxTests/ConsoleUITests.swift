@@ -77,11 +77,11 @@ final class ConsoleUITests: XCTestCase {
                 card.layoutSubtreeIfNeeded()
 
                 XCTAssertEqual(card.updatedAtPill.frame.height, 22, accuracy: 0.5)
-                XCTAssertEqual(card.refreshButton.frame.height, 26, accuracy: 0.5)
-                XCTAssertEqual(card.refreshButton.frame.width, 26, accuracy: 0.5)
+                XCTAssertEqual(card.menuButton.frame.height, 26, accuracy: 0.5)
+                XCTAssertEqual(card.menuButton.frame.width, 26, accuracy: 0.5)
                 XCTAssertEqual(card.trafficBox.frame.height, 56, accuracy: 0.5)
                 XCTAssertFalse(card.hasAmbiguousLayout)
-                for view in [card.titleLabel, card.updatedAtPill, card.refreshButton, card.trafficBox, card.expireRow, card.switchButton] {
+                for view in [card.titleLabel, card.updatedAtPill, card.menuButton, card.trafficBox, card.expireRow, card.switchButton] {
                     XCTAssertTrue(card.bounds.contains(card.convert(view.bounds, from: view)))
                 }
 
@@ -158,19 +158,28 @@ final class ConsoleUITests: XCTestCase {
         let right = Subscription(id: UUID(), name: "订阅 B", url: "https://second.invalid/config", lastError: "演示错误")
         var clicked: [String] = []
         var refreshes = 0
+        var edits = 0
+        var deletes = 0
         cell.configure(leftSub: left, leftSelected: true, rightSub: right, rightSelected: false,
                        leftClick: { clicked.append("A") }, rightClick: { clicked.append("B") },
-                       leftRefresh: { refreshes += 1 })
+                       leftRefresh: { refreshes += 1 },
+                       leftEdit: { edits += 1 },
+                       leftDelete: { deletes += 1 })
         XCTAssertEqual(cell.leftItem.domainLabel.stringValue, "first.invalid")
         XCTAssertFalse(cell.rightItem.errorLabel.isHidden)
         XCTAssertTrue(cell.rightItem.trafficLabel.isHidden)
 
         cell.leftItem.mouseDown(with: try makeMouseEvent())
-        let refreshButton = try XCTUnwrap(descendants(of: cell.leftItem).compactMap { $0 as? NSButton }.first)
-        refreshButton.performClick(nil)
-        refreshButton.performClick(nil)
+        let menu = cell.leftItem.makeActionMenu()
+        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title), ["刷新", "编辑", "删除"])
+        cell.leftItem.menuRefreshClicked()
+        cell.leftItem.menuRefreshClicked()
         XCTAssertEqual(refreshes, 1, "刷新中重复点击不能触发第二次假刷新")
         cell.leftItem.isRefreshing = false
+        cell.leftItem.menuEditClicked()
+        cell.leftItem.menuDeleteClicked()
+        XCTAssertEqual(edits, 1)
+        XCTAssertEqual(deletes, 1)
 
         cell.configure(leftSub: right, leftSelected: false, rightSub: nil, rightSelected: false,
                        leftClick: { clicked.append("B") }, rightClick: nil)

@@ -46,6 +46,18 @@ extension MainWindowController {
                 rightRefresh: { [weak self] in
                     self?.refreshSubscription(at: rightIndex)
                 },
+                leftEdit: { [weak self] in
+                    self?.editSubscription(at: leftIndex)
+                },
+                rightEdit: { [weak self] in
+                    self?.editSubscription(at: rightIndex)
+                },
+                leftDelete: { [weak self] in
+                    self?.deleteSubscription(at: leftIndex)
+                },
+                rightDelete: { [weak self] in
+                    self?.deleteSubscription(at: rightIndex)
+                },
                 leftActive: currentSubscription()?.id == leftSub.id,
                 rightActive: rightSub != nil && currentSubscription()?.id == rightSub?.id,
                 leftSwitch: { [weak self] in self?.activateSubscription(at: leftIndex) },

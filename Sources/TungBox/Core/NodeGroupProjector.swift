@@ -28,12 +28,14 @@ enum NodeGroupProjector {
 
     static let builtInGroupTags: Set<String> = [
         TungBoxConfig.tagAuto,
+        TungBoxConfig.tagFallback,
         TungBoxConfig.tagManual,
         TungBoxConfig.tagGlobal
     ]
 
     static let reservedTags: Set<String> = [
         TungBoxConfig.tagAuto,
+        TungBoxConfig.tagFallback,
         TungBoxConfig.tagManual,
         TungBoxConfig.tagGlobal,
         TungBoxConfig.tagDirect,
@@ -488,7 +490,9 @@ enum NodeGroupProjector {
             var members = (outbounds[idx]["outbounds"] as? [String] ?? [])
                 .filter { !allManagedTags.contains($0) }
 
-            let insertIndex = members.firstIndex(of: TungBoxConfig.tagAuto).map { $0 + 1 } ?? 0
+            let insertIndex = members.firstIndex(of: TungBoxConfig.tagFallback).map { $0 + 1 }
+                ?? members.firstIndex(of: TungBoxConfig.tagAuto).map { $0 + 1 }
+                ?? 0
             var toInsert: [String] = []
             for tag in activeGroupTags where !members.contains(tag) {
                 toInsert.append(tag)
