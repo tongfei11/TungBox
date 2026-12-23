@@ -181,8 +181,29 @@ enum LANNetworkInfo {
         return normalizedParts.joined(separator: ":")
     }
 
-    /// Resolves a reverse DNS / mDNS hostname for an IPv4 address using POSIX `getnameinfo`.
+    /// Resolves a hostname for an IPv4 address via reverse DNS / mDNS first, then falls back
+    /// to NetBIOS (`smbutil status`) for Windows laptops/PCs on the LAN.
     static func resolveHostname(forIP ip: String) -> String? {
+        if let dnsHost = resolveReverseDNSHostname(forIP: ip) {
+            return dnsHost
+        }
+        let smbOutput = TunServiceManager.runProcessAndGetOutput("/usr/bin/smbutil", args: ["status", ip], timeout: 1.5)
+        return parseSMBUtilHostname(smbOutput)
+    }
+
+    static func parseSMBUtilHostname(_ output: String) -> String? {
+        for line in output.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.lowercased().hasPrefix("server:") else { continue }
+            let name = trimmed.dropFirst("server:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty {
+                return name
+            }
+        }
+        return nil
+    }
+
+    private static func resolveReverseDNSHostname(forIP ip: String) -> String? {
         var addr = sockaddr_in()
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)

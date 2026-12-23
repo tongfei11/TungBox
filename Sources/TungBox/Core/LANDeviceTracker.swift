@@ -234,6 +234,21 @@ final class LANDeviceTracker {
     }
 
     @discardableResult
+    func updateARPTable(_ arpTable: [String: String]) -> Bool {
+        var changed = false
+        for (ip, mac) in arpTable {
+            guard var record = recordsByIP[ip], record.mac != mac else { continue }
+            record.mac = mac
+            if let fromMAC = LANDeviceIdentifier.identifyFromMAC(mac) {
+                _ = applyDetectedIdentity(fromMAC, to: &record)
+            }
+            recordsByIP[ip] = record
+            changed = true
+        }
+        return changed
+    }
+
+    @discardableResult
     func updateResolvedHostname(ip: String, hostname: String) -> Bool {
         guard var record = recordsByIP[ip],
               let identity = LANDeviceIdentifier.identifyFromHostname(hostname) else { return false }

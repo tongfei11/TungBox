@@ -63,8 +63,9 @@ enum LANDeviceIdentifier {
             (["hicloud.com", "dbankcloud.com", "dbankcloud.cn", "hihonor.com", "honor.cn", "huawei.com"], "华为 / 荣耀手机", .iphone, 85),
             (["samsungcloud.com", "samsungapps.com", "samsung.com"], "三星手机", .iphone, 85),
             (["meizu.com", "flyme.cn"], "魅族手机", .iphone, 85),
-            (["icloud.com", "push.apple.com", "gs-loc.apple.com", "mesu.apple.com", "apple-dns.net", "itunes.apple.com", "apple.com"], "Apple 设备", .iphone, 80),
-            (["windowsupdate.com", "msftconnecttest.com", "msftncsi.com", "windows.com"], "Windows PC", .desktop, 75),
+            (["swscan.apple.com", "swcdn.apple.com", "swdist.apple.com", "osxapps.itunes.apple.com"], "Mac", .laptop, 84),
+            (["icloud.com", "push.apple.com", "gs-loc.apple.com", "mesu.apple.com", "apple-dns.net", "itunes.apple.com", "apple.com"], "iPhone", .iphone, 80),
+            (["windowsupdate.com", "msftconnecttest.com", "msftncsi.com", "windows.com", "events.data.microsoft.com", "msn.cn", "msn.com"], "Windows PC", .desktop, 75),
             (["connectivitycheck.gstatic.com", "android.clients.google.com", "mtalk.google.com"], "Android 手机", .iphone, 60)
         ]
 
@@ -107,12 +108,12 @@ enum LANDeviceIdentifier {
 
         let ouiTable: [String: (String, LANDeviceIcon)] = [
             // Apple
-            "00:1c:b3": ("Apple 设备", .iphone),
-            "28:cf:e9": ("Apple 设备", .iphone),
-            "3c:15:c2": ("Apple 设备", .laptop),
-            "a4:83:e7": ("Apple 设备", .laptop),
-            "dc:a9:04": ("Apple 设备", .laptop),
-            "f0:18:98": ("Apple 设备", .laptop),
+            "00:1c:b3": ("iPhone", .iphone),
+            "28:cf:e9": ("iPhone", .iphone),
+            "3c:15:c2": ("Mac", .laptop),
+            "a4:83:e7": ("Mac", .laptop),
+            "dc:a9:04": ("Mac", .laptop),
+            "f0:18:98": ("Mac", .laptop),
             // Nintendo
             "00:09:bf": ("Nintendo Switch", .console),
             "00:17:ab": ("Nintendo Switch", .console),

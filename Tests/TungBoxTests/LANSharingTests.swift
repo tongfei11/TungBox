@@ -308,9 +308,29 @@ final class LANSharingTests: XCTestCase {
         XCTAssertEqual(nintendo.name, "Nintendo Switch")
         XCTAssertEqual(nintendo.icon, .console)
 
-        let windows = try XCTUnwrap(LANDeviceIdentifier.identifyFromDomains(["fe2cr.update.microsoft.com:443", "www.msftconnecttest.com:80"]))
+        let windows = try XCTUnwrap(LANDeviceIdentifier.identifyFromDomains(["functional.events.data.microsoft.com:443", "assets.msn.cn:443"]))
         XCTAssertEqual(windows.name, "Windows PC")
         XCTAssertEqual(windows.icon, .desktop)
+
+        let iphone = try XCTUnwrap(LANDeviceIdentifier.identifyFromDomains(["gateway.icloud.com:443"]))
+        XCTAssertEqual(iphone.name, "iPhone")
+        XCTAssertEqual(iphone.icon, .iphone)
+
+        let mac = try XCTUnwrap(LANDeviceIdentifier.identifyFromDomains(["swscan.apple.com:443", "gateway.icloud.com:443"]))
+        XCTAssertEqual(mac.name, "Mac")
+        XCTAssertEqual(mac.icon, .laptop)
+
+        // NetBIOS smbutil parsing for Windows laptops.
+        let smbSample = """
+        Using IP address of 192.168.22.13: 192.168.22.13
+        Workgroup: WORKGROUP
+        Server: LAPTOP-AVTGO2V6
+        """
+        let smbHost = try XCTUnwrap(LANNetworkInfo.parseSMBUtilHostname(smbSample))
+        XCTAssertEqual(smbHost, "LAPTOP-AVTGO2V6")
+        let winLaptop = try XCTUnwrap(LANDeviceIdentifier.identifyFromHostname(smbHost))
+        XCTAssertEqual(winLaptop.name, "LAPTOP-AVTGO2V6")
+        XCTAssertEqual(winLaptop.icon, .laptop)
 
         // 3. Randomized MAC vs real OUI.
         XCTAssertTrue(LANDeviceIdentifier.isRandomizedMAC("36:82:0f:9a:cd:c0"))

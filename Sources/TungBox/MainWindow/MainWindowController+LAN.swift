@@ -461,6 +461,9 @@ extension MainWindowController {
                 if let arp {
                     self.lanARPTable = arp
                     self.lastLANARPProbeTime = ProcessInfo.processInfo.systemUptime
+                    if self.lanDeviceTracker.updateARPTable(arp) {
+                        self.persistLANDevices(force: false)
+                    }
                 }
                 if addressesChanged {
                     self.refreshLANPageIfVisible(forceRebuildDetail: self.lanSelectedItem == .proxy)
@@ -482,7 +485,8 @@ extension MainWindowController {
             persistLANDevices(force: false)
         }
         let now = ProcessInfo.processInfo.systemUptime
-        if isLANPageSelected(), now - lastLANARPProbeTime >= 20 {
+        let hasMissingMAC = lanDeviceTracker.snapshots().online.contains { $0.mac == nil }
+        if (hasMissingMAC && now - lastLANARPProbeTime >= 3) || (isLANPageSelected() && now - lastLANARPProbeTime >= 20) {
             refreshLANNetworkInfo(forceARP: true)
         }
         probeLANHostnamesIfNeeded()
@@ -1120,9 +1124,24 @@ extension MainWindowController {
         stack.addArrangedSubview(headerCard)
         headerCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
+        let macDisplay: String
+        let macIsMono: Bool
+        if let mac = device.mac, !mac.isEmpty {
+            if LANDeviceIdentifier.isRandomizedMAC(mac) {
+                macDisplay = "随机 MAC"
+                macIsMono = false
+            } else {
+                macDisplay = mac
+                macIsMono = true
+            }
+        } else {
+            macDisplay = "暂未解析"
+            macIsMono = false
+        }
+
         let items: [(icon: String, key: String, value: String, mono: Bool)] = [
             ("network", "IP 地址", device.ip, true),
-            ("cpu", "MAC 地址", device.mac ?? "暂未解析", true),
+            ("cpu", "MAC 地址", macDisplay, macIsMono),
             ("point.3.connected.trianglepath.dotted", "接入方式", device.accessType.displayName, false),
             ("arrow.left.arrow.right", "当前活跃连接", "\(device.activeConnections)", true),
             ("speedometer", "实时速率", "↑ \(formatBytes(device.uploadSpeed))/s   ↓ \(formatBytes(device.downloadSpeed))/s", true),
