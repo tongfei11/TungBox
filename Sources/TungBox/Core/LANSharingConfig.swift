@@ -18,7 +18,7 @@ enum LANSharingMode: String, CaseIterable, Codable, Sendable {
 /// Persistent configuration and sing-box inbound projection for LAN sharing.
 enum LANSharingConfig {
     static let lanProxyInboundTag = "lan-mixed-in"
-    static let defaultProxyPort = 7891
+    static let defaultProxyPort = 17891
     static let defaultAuthUsername = "tungbox"
     static let validPortRange = 1024...65535
 
@@ -191,7 +191,7 @@ enum LANSharingConfig {
         guard validPortRange.contains(port) else {
             return "局域网代理端口必须在 \(validPortRange.lowerBound)–\(validPortRange.upperBound) 之间"
         }
-        let reserved = Set([localMixedPort, 9090, TungBoxConfig.tunDaemonClashPort])
+        let reserved = Set([localMixedPort, TungBoxConfig.userClashAPIPort, TungBoxConfig.tunDaemonClashPort])
         if reserved.contains(port) {
             return "端口 \(port) 与 TungBox 本机服务端口冲突，请换用其他端口（如 \(defaultProxyPort)）"
         }

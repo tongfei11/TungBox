@@ -54,6 +54,95 @@ private final class LANThemedLabel: NSTextField, MD3Themeable {
 }
 
 @MainActor
+private final class LANThemedIconView: NSImageView, MD3Themeable {
+    enum Tone {
+        case secondary
+        case primary
+        case muted
+    }
+
+    private let tone: Tone
+
+    init(symbol: String, pointSize: CGFloat = 15, weight: NSFont.Weight = .regular, tone: Tone = .secondary) {
+        self.tone = tone
+        super.init(frame: .zero)
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+        if let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) {
+            img.isTemplate = true
+            self.image = img
+        }
+        imageScaling = .scaleProportionallyDown
+        translatesAutoresizingMaskIntoConstraints = false
+        applyColor()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func applyColor() {
+        switch tone {
+        case .secondary: contentTintColor = MD3.onSurfaceVariant
+        case .primary: contentTintColor = MD3.primary
+        case .muted: contentTintColor = MD3.onSurfaceVariant.withAlphaComponent(0.6)
+        }
+    }
+
+    func themeChanged() {
+        applyColor()
+    }
+}
+
+@MainActor
+private final class LANRowDividerView: NSView, MD3Themeable {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: 0.5).isActive = true
+        applyColor()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func applyColor() {
+        layer?.backgroundColor = MD3.outlineVariant.withAlphaComponent(0.32).cgColor
+    }
+
+    func themeChanged() {
+        applyColor()
+    }
+}
+
+@MainActor
+private final class LANCodeSurfaceView: NSView, MD3Themeable {
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = 10
+        layer?.borderWidth = 1
+        layer?.masksToBounds = true
+        translatesAutoresizingMaskIntoConstraints = false
+        applyColor()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func applyColor() {
+        layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+        layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.35).cgColor
+    }
+
+    func themeChanged() {
+        applyColor()
+    }
+}
+
+@MainActor
 private final class LANMasterRowView: NSView, MD3Themeable {
     private let iconView = NSImageView()
     private let titleLabel = NSTextField(labelWithString: "")
@@ -84,17 +173,21 @@ private final class LANMasterRowView: NSView, MD3Themeable {
         layer?.cornerRadius = 10
         translatesAutoresizingMaskIntoConstraints = false
 
-        iconView.image = NSImage(systemSymbolName: iconName, accessibilityDescription: nil)
-        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        let symbolConfig = NSImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        if let img = NSImage(systemSymbolName: iconName, accessibilityDescription: nil)?.withSymbolConfiguration(symbolConfig) {
+            img.isTemplate = true
+            iconView.image = img
+        }
+        iconView.imageScaling = .scaleProportionallyDown
         iconView.translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.stringValue = title
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         subtitleLabel.stringValue = subtitle
-        subtitleLabel.font = .systemFont(ofSize: 11)
+        subtitleLabel.font = .systemFont(ofSize: 11.5)
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -216,7 +309,9 @@ extension MainWindowController {
         }
 
         let title = LANThemedLabel("局域网", size: 26, weight: .bold, tone: .primary)
+        tightenLabelCell(title)
         let subtitle = LANThemedLabel("向同一局域网下的手机、平板、主机等设备共享代理", size: 12, tone: .secondary)
+        tightenLabelCell(subtitle)
 
         let headerStack = NSStackView(views: [title, subtitle])
         headerStack.orientation = .vertical
@@ -272,7 +367,7 @@ extension MainWindowController {
             masterPanel.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             masterPanel.topAnchor.constraint(equalTo: headerStack.bottomAnchor, constant: 18),
             masterPanel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -28),
-            masterPanel.widthAnchor.constraint(equalToConstant: 264),
+            masterPanel.widthAnchor.constraint(equalToConstant: 268),
 
             masterScroll.leadingAnchor.constraint(equalTo: masterPanel.leadingAnchor, constant: 10),
             masterScroll.trailingAnchor.constraint(equalTo: masterPanel.trailingAnchor, constant: -10),
@@ -289,7 +384,7 @@ extension MainWindowController {
             masterStack.topAnchor.constraint(equalTo: masterDocument.topAnchor),
             masterStack.bottomAnchor.constraint(equalTo: masterDocument.bottomAnchor),
 
-            detailScroll.leadingAnchor.constraint(equalTo: masterPanel.trailingAnchor, constant: 16),
+            detailScroll.leadingAnchor.constraint(equalTo: masterPanel.trailingAnchor, constant: 18),
             detailScroll.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
             detailScroll.topAnchor.constraint(equalTo: masterPanel.topAnchor),
             detailScroll.bottomAnchor.constraint(equalTo: masterPanel.bottomAnchor),
@@ -468,18 +563,7 @@ extension MainWindowController {
         addMasterSectionHeader("在线设备 (\(grouped.online.count))", to: stack)
 
         if grouped.online.isEmpty {
-            let empty = LANThemedLabel("暂无在线局域网设备", size: 12, tone: .secondary)
-            let wrapper = NSView()
-            wrapper.translatesAutoresizingMaskIntoConstraints = false
-            wrapper.addSubview(empty)
-            NSLayoutConstraint.activate([
-                empty.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: 10),
-                empty.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -10),
-                empty.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 4),
-                empty.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -4)
-            ])
-            stack.addArrangedSubview(wrapper)
-            wrapper.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            addMasterEmptyHint("暂无在线局域网设备", to: stack)
         } else {
             for device in grouped.online {
                 let row = LANMasterRowView(
@@ -501,24 +585,14 @@ extension MainWindowController {
         addMasterSpacer(height: 8, to: stack)
         addMasterSectionHeader(
             "离线设备 (\(grouped.offline.count))",
-            actionTitle: grouped.offline.isEmpty ? nil : "清理",
+            actionSymbol: grouped.offline.isEmpty ? nil : "trash",
+            actionTooltip: "清理离线记录",
             action: #selector(clearOfflineLANDevicesClicked),
             to: stack
         )
 
         if grouped.offline.isEmpty {
-            let empty = LANThemedLabel("暂无离线记录", size: 12, tone: .secondary)
-            let wrapper = NSView()
-            wrapper.translatesAutoresizingMaskIntoConstraints = false
-            wrapper.addSubview(empty)
-            NSLayoutConstraint.activate([
-                empty.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: 10),
-                empty.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -10),
-                empty.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 4),
-                empty.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -4)
-            ])
-            stack.addArrangedSubview(wrapper)
-            wrapper.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            addMasterEmptyHint("暂无离线记录", to: stack)
         } else {
             for device in grouped.offline {
                 let row = LANMasterRowView(
@@ -539,13 +613,29 @@ extension MainWindowController {
         }
     }
 
+    private func addMasterEmptyHint(_ text: String, to stack: NSStackView) {
+        let empty = LANThemedLabel(text, size: 12, tone: .secondary)
+        let wrapper = NSView()
+        wrapper.translatesAutoresizingMaskIntoConstraints = false
+        wrapper.addSubview(empty)
+        NSLayoutConstraint.activate([
+            empty.leadingAnchor.constraint(equalTo: wrapper.leadingAnchor, constant: 10),
+            empty.trailingAnchor.constraint(equalTo: wrapper.trailingAnchor, constant: -10),
+            empty.topAnchor.constraint(equalTo: wrapper.topAnchor, constant: 4),
+            empty.bottomAnchor.constraint(equalTo: wrapper.bottomAnchor, constant: -4)
+        ])
+        stack.addArrangedSubview(wrapper)
+        wrapper.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+
     private func addMasterSectionHeader(
         _ text: String,
-        actionTitle: String? = nil,
+        actionSymbol: String? = nil,
+        actionTooltip: String? = nil,
         action: Selector? = nil,
         to stack: NSStackView
     ) {
-        let label = LANThemedLabel(text, size: 11, weight: .semibold, tone: .secondary)
+        let label = LANThemedLabel(text, size: 12, weight: .semibold, tone: .secondary)
         let row = NSStackView(views: [label])
         row.orientation = .horizontal
         row.alignment = .centerY
@@ -555,14 +645,15 @@ extension MainWindowController {
         spacer.translatesAutoresizingMaskIntoConstraints = false
         row.addArrangedSubview(spacer)
 
-        if let actionTitle, let action {
-            let button = MD3Button()
-            button.title = actionTitle
-            button.style = .text
-            button.target = self
-            button.action = action
-            button.translatesAutoresizingMaskIntoConstraints = false
-            button.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        if let actionSymbol, let action {
+            let button = MD3Button.makeIconButton(
+                symbol: actionSymbol,
+                tooltip: actionTooltip ?? "",
+                style: .iconDestructive,
+                size: 26,
+                target: self,
+                action: action
+            )
             row.addArrangedSubview(button)
         }
 
@@ -600,7 +691,7 @@ extension MainWindowController {
         let contentStack = NSStackView()
         contentStack.orientation = .vertical
         contentStack.alignment = .leading
-        contentStack.spacing = 14
+        contentStack.spacing = 16
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
         switch lanSelectedItem {
@@ -628,19 +719,9 @@ extension MainWindowController {
     private func buildLANProxyDetail(in stack: NSStackView) {
         let settings = LANSharingConfig.snapshot()
         let activeIP = lanSelectedIP ?? lanAddresses.first?.ip ?? "未检测到局域网 IP"
+        let localMixedPort = getMixedProxyPort()
 
-        // 1. Header & Toggle Card
-        let headerTitle = LANThemedLabel("局域网代理", size: 18, weight: .bold, tone: .primary)
-        let headerSub = LANThemedLabel("同局域网设备手动填写代理地址与端口接入（HTTP / SOCKS5 混合端口，非热点）", size: 12, tone: .secondary)
-        headerSub.lineBreakMode = .byWordWrapping
-        headerSub.maximumNumberOfLines = 0
-        headerSub.usesSingleLineMode = false
-
-        let leftInfo = NSStackView(views: [headerTitle, headerSub])
-        leftInfo.orientation = .vertical
-        leftInfo.alignment = .leading
-        leftInfo.spacing = 4
-
+        // 1. Service Status Card
         let statusChip = MD3StatusChip()
         statusChip.status = isLANProxyEnabled ? .active : .inactive
         statusChip.translatesAutoresizingMaskIntoConstraints = false
@@ -653,18 +734,23 @@ extension MainWindowController {
         toggle.translatesAutoresizingMaskIntoConstraints = false
         self.lanProxySwitch = toggle
 
-        let headerRow = NSStackView(views: [leftInfo, NSView(), statusChip, toggle])
-        headerRow.orientation = .horizontal
-        headerRow.alignment = .centerY
-        headerRow.spacing = 12
-        headerRow.translatesAutoresizingMaskIntoConstraints = false
+        let trailingStatus = NSStackView(views: [statusChip, toggle])
+        trailingStatus.orientation = .horizontal
+        trailingStatus.alignment = .centerY
+        trailingStatus.spacing = 12
+        trailingStatus.translatesAutoresizingMaskIntoConstraints = false
 
-        let statusCard = makeLANCard(views: [headerRow])
+        let toggleRow = makeLANRow(
+            icon: "network",
+            title: "局域网代理",
+            subtitle: "同局域网设备手动填写代理地址与端口接入（HTTP / SOCKS5 合一，非热点）",
+            trailing: trailingStatus
+        )
+        let statusCard = makeLANPanel(rows: [toggleRow])
         stack.addArrangedSubview(statusCard)
         statusCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        // 2. Connection Info Card
-        let ipLabel = LANThemedLabel("本机局域网 IP", size: 13, weight: .medium, tone: .secondary)
+        // 2. Connection Info Grouped Card
         let ipPopup = MD3PopUpButton()
         ipPopup.removeAllItems()
         if lanAddresses.isEmpty {
@@ -683,134 +769,179 @@ extension MainWindowController {
         ipPopup.target = self
         ipPopup.action = #selector(lanIPSelectionChanged(_:))
         ipPopup.translatesAutoresizingMaskIntoConstraints = false
-        ipPopup.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        ipPopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 210).isActive = true
+        ipPopup.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        ipPopup.widthAnchor.constraint(equalToConstant: 240).isActive = true
         self.lanIPPopup = ipPopup
 
-        let refreshIPButton = MD3Button()
-        refreshIPButton.title = "刷新"
-        refreshIPButton.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)
-        refreshIPButton.style = .tonal
-        refreshIPButton.target = self
-        refreshIPButton.action = #selector(refreshLANAddressesClicked)
-        refreshIPButton.translatesAutoresizingMaskIntoConstraints = false
-        refreshIPButton.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        let refreshIPButton = MD3Button.makeIconButton(
+            symbol: "arrow.clockwise",
+            tooltip: "刷新本机局域网地址",
+            style: .icon,
+            target: self,
+            action: #selector(refreshLANAddressesClicked)
+        )
 
-        let ipRow = NSStackView(views: [ipLabel, NSView(), ipPopup, refreshIPButton])
-        ipRow.orientation = .horizontal
-        ipRow.alignment = .centerY
-        ipRow.spacing = 10
+        let ipTrailing = NSStackView(views: [ipPopup, refreshIPButton])
+        ipTrailing.orientation = .horizontal
+        ipTrailing.alignment = .centerY
+        ipTrailing.spacing = 8
+        ipTrailing.translatesAutoresizingMaskIntoConstraints = false
+
+        let ipRow = makeLANRow(
+            icon: "wifi",
+            title: "本机局域网 IP",
+            subtitle: "多网卡时可切换用于展示和复制的地址",
+            trailing: ipTrailing
+        )
 
         let addressValue = "\(activeIP):\(settings.proxyPort)"
-        let addressTitle = LANThemedLabel("代理地址（HTTP / SOCKS5）", size: 12, weight: .medium, tone: .secondary)
-        let addressLabel = LANThemedLabel(addressValue, size: 14, weight: .semibold, tone: .primary, monospaced: true)
+        let addressLabel = LANThemedLabel(addressValue, size: 13.5, weight: .semibold, tone: .primary, monospaced: true)
         addressLabel.isSelectable = true
         self.lanProxyAddressLabel = addressLabel
 
-        let copyAddressBtn = MD3Button()
-        copyAddressBtn.title = "复制地址"
-        copyAddressBtn.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: nil)
-        copyAddressBtn.style = .outlined
-        copyAddressBtn.target = self
-        copyAddressBtn.action = #selector(copyLANProxyAddressClicked)
-        copyAddressBtn.translatesAutoresizingMaskIntoConstraints = false
-        copyAddressBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        let copyAddressBtn = MD3Button.makeIconButton(
+            symbol: "doc.on.doc",
+            tooltip: "复制代理地址",
+            style: .icon,
+            target: self,
+            action: #selector(copyLANProxyAddressClicked)
+        )
 
-        let addressRow = NSStackView(views: [addressLabel, NSView(), copyAddressBtn])
-        addressRow.orientation = .horizontal
-        addressRow.alignment = .centerY
-        addressRow.spacing = 10
+        let addressTrailing = NSStackView(views: [addressLabel, copyAddressBtn])
+        addressTrailing.orientation = .horizontal
+        addressTrailing.alignment = .centerY
+        addressTrailing.spacing = 10
+        addressTrailing.translatesAutoresizingMaskIntoConstraints = false
 
-        let cmdTitle = LANThemedLabel("终端环境变量命令", size: 12, weight: .medium, tone: .secondary)
-        let cmdLabel = LANThemedLabel(settings.shellExportCommand(host: activeIP), size: 11, tone: .secondary, monospaced: true)
+        let addressRow = makeLANRow(
+            icon: "link",
+            title: "代理地址",
+            subtitle: "HTTP 与 SOCKS5 共用此混合端口",
+            trailing: addressTrailing
+        )
+
+        let cmdText = settings.shellExportCommand(host: activeIP)
+        let cmdLabel = LANThemedLabel(cmdText, size: 11.5, tone: .secondary, monospaced: true)
         cmdLabel.isSelectable = true
         cmdLabel.lineBreakMode = .byCharWrapping
         cmdLabel.maximumNumberOfLines = 0
         cmdLabel.usesSingleLineMode = false
         self.lanShellCommandLabel = cmdLabel
 
-        let copyCmdBtn = MD3Button()
-        copyCmdBtn.title = "复制命令"
-        copyCmdBtn.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: nil)
-        copyCmdBtn.style = .outlined
-        copyCmdBtn.target = self
-        copyCmdBtn.action = #selector(copyLANShellCommandClicked)
-        copyCmdBtn.translatesAutoresizingMaskIntoConstraints = false
-        copyCmdBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        let cmdBox = LANCodeSurfaceView()
+        cmdBox.addSubview(cmdLabel)
+        NSLayoutConstraint.activate([
+            cmdLabel.leadingAnchor.constraint(equalTo: cmdBox.leadingAnchor, constant: 10),
+            cmdLabel.trailingAnchor.constraint(equalTo: cmdBox.trailingAnchor, constant: -10),
+            cmdLabel.topAnchor.constraint(equalTo: cmdBox.topAnchor, constant: 8),
+            cmdLabel.bottomAnchor.constraint(equalTo: cmdBox.bottomAnchor, constant: -8),
+            cmdBox.widthAnchor.constraint(equalToConstant: 320)
+        ])
 
-        let cmdRow = NSStackView(views: [cmdLabel, copyCmdBtn])
-        cmdRow.orientation = .horizontal
-        cmdRow.alignment = .centerY
-        cmdRow.spacing = 10
-
-        let guideLabel = LANThemedLabel(
-            "设备接入方式：确保设备与本机连接至同一路由器，在设备的 Wi-Fi 代理设置中选择「手动」，服务器填 \(activeIP)，端口填 \(settings.proxyPort)（HTTP 与 SOCKS5 共用此端口）。",
-            size: 12,
-            tone: .secondary
+        let copyCmdBtn = MD3Button.makeIconButton(
+            symbol: "terminal",
+            tooltip: "复制终端代理命令",
+            style: .icon,
+            target: self,
+            action: #selector(copyLANShellCommandClicked)
         )
-        guideLabel.lineBreakMode = .byWordWrapping
-        guideLabel.maximumNumberOfLines = 0
-        guideLabel.usesSingleLineMode = false
 
-        let infoCard = makeLANCard(title: "接入信息", views: [ipRow, addressTitle, addressRow, cmdTitle, cmdRow, guideLabel])
+        let cmdTrailing = NSStackView(views: [cmdBox, copyCmdBtn])
+        cmdTrailing.orientation = .horizontal
+        cmdTrailing.alignment = .centerY
+        cmdTrailing.spacing = 8
+        cmdTrailing.translatesAutoresizingMaskIntoConstraints = false
+
+        let cmdRow = makeLANRow(
+            icon: "apple.terminal",
+            title: "终端环境变量",
+            subtitle: "适用于同局域网内的终端 / curl / git",
+            trailing: cmdTrailing,
+            alignTop: true
+        )
+
+        let infoCard = makeLANGroupedCard(
+            title: "接入信息",
+            rows: [ipRow, addressRow, cmdRow],
+            footer: "设备接入方式：确保设备与本机连接同一路由器，在 Wi-Fi 代理中选择「手动」，服务器填写 \(activeIP)，端口填写 \(settings.proxyPort)。"
+        )
         stack.addArrangedSubview(infoCard)
         infoCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        // 3. Port & Authentication Card
-        let portLabel = LANThemedLabel("监听端口", size: 13, weight: .medium, tone: .secondary)
+        // 3. Port & Authentication Grouped Card
+        let fieldWidth: CGFloat = 240
+
         let portField = MD3TextField(string: "\(settings.proxyPort)")
         portField.placeholderString = "\(LANSharingConfig.defaultProxyPort)"
         portField.translatesAutoresizingMaskIntoConstraints = false
-        portField.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        portField.widthAnchor.constraint(equalToConstant: 120).isActive = true
+        portField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        portField.widthAnchor.constraint(equalToConstant: fieldWidth).isActive = true
         self.lanPortField = portField
 
-        let portHint = LANThemedLabel("与本机 7890 端口隔离，修改端口或认证后点击保存立即生效", size: 12, tone: .secondary)
-        let portRow = NSStackView(views: [portLabel, portField, portHint, NSView()])
-        portRow.orientation = .horizontal
-        portRow.alignment = .centerY
-        portRow.spacing = 12
+        let portRow = makeLANRow(
+            icon: "number",
+            title: "监听端口",
+            subtitle: "与本机 \(localMixedPort) 端口隔离，范围 1024–65535",
+            trailing: portField
+        )
 
-        let authCheckbox = MD3Checkbox(checkboxWithTitle: "启用身份认证（仅作用于局域网代理，不影响本机系统代理）", target: self, action: #selector(lanAuthCheckboxChanged(_:)))
+        let authCheckbox = MD3Checkbox(checkboxWithTitle: "", target: self, action: #selector(lanAuthCheckboxChanged(_:)))
         authCheckbox.state = settings.authEnabled ? .on : .off
         authCheckbox.translatesAutoresizingMaskIntoConstraints = false
         self.lanAuthCheckbox = authCheckbox
 
-        let userLabel = LANThemedLabel("用户名", size: 13, weight: .medium, tone: .secondary)
+        let authRow = makeLANRow(
+            icon: "lock.shield",
+            title: "身份认证",
+            subtitle: "仅作用于局域网代理，不影响 Mac 本机系统代理",
+            trailing: authCheckbox
+        )
+
         let userField = MD3TextField(string: settings.authUsername)
         userField.placeholderString = LANSharingConfig.defaultAuthUsername
         userField.isEnabled = settings.authEnabled
         userField.translatesAutoresizingMaskIntoConstraints = false
-        userField.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        userField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        userField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        userField.widthAnchor.constraint(equalToConstant: fieldWidth).isActive = true
         self.lanAuthUsernameField = userField
 
-        let passLabel = LANThemedLabel("密码", size: 13, weight: .medium, tone: .secondary)
-        let passField = MD3TextField(string: isLANPasswordVisible ? settings.authPassword : String(repeating: "•", count: settings.authPassword.count))
-        if !isLANPasswordVisible {
-            passField.stringValue = settings.authPassword
-        }
+        let userRow = makeLANRow(
+            icon: "person",
+            title: "用户名",
+            subtitle: "局域网客户端认证账号",
+            trailing: userField
+        )
+
+        let passField = MD3TextField(string: settings.authPassword)
         passField.placeholderString = "留空则无法开启认证"
         passField.isEnabled = settings.authEnabled
         passField.translatesAutoresizingMaskIntoConstraints = false
-        passField.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        passField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        passField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        passField.widthAnchor.constraint(equalToConstant: fieldWidth - ConsoleControlLayout.actionHeight - 8).isActive = true
         self.lanAuthPasswordField = passField
 
-        let genPassBtn = MD3Button()
-        genPassBtn.title = "随机密码"
-        genPassBtn.style = .tonal
-        genPassBtn.target = self
-        genPassBtn.action = #selector(generateLANPasswordClicked)
+        let genPassBtn = MD3Button.makeIconButton(
+            symbol: "die.face.5",
+            tooltip: "生成随机密码",
+            style: .icon,
+            target: self,
+            action: #selector(generateLANPasswordClicked)
+        )
         genPassBtn.isEnabled = settings.authEnabled
-        genPassBtn.translatesAutoresizingMaskIntoConstraints = false
-        genPassBtn.heightAnchor.constraint(equalToConstant: 34).isActive = true
         self.lanPasswordVisibilityButton = genPassBtn
 
-        let credRow = NSStackView(views: [userLabel, userField, passLabel, passField, genPassBtn, NSView()])
-        credRow.orientation = .horizontal
-        credRow.alignment = .centerY
-        credRow.spacing = 10
+        let passTrailing = NSStackView(views: [passField, genPassBtn])
+        passTrailing.orientation = .horizontal
+        passTrailing.alignment = .centerY
+        passTrailing.spacing = 8
+        passTrailing.translatesAutoresizingMaskIntoConstraints = false
+
+        let passRow = makeLANRow(
+            icon: "key",
+            title: "密码",
+            subtitle: "独立保存于本机受保护密钥文件（0600）",
+            trailing: passTrailing
+        )
 
         let saveButton = MD3Button()
         saveButton.title = "保存并应用"
@@ -820,46 +951,58 @@ extension MainWindowController {
         saveButton.translatesAutoresizingMaskIntoConstraints = false
         saveButton.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
-        let saveRow = NSStackView(views: [saveButton, NSView()])
+        let saveSpacer = NSView()
+        saveSpacer.translatesAutoresizingMaskIntoConstraints = false
+        saveSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let saveRow = NSStackView(views: [saveButton, saveSpacer])
         saveRow.orientation = .horizontal
         saveRow.alignment = .centerY
+        saveRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let configCard = makeLANCard(title: "端口与身份认证", views: [portRow, authCheckbox, credRow, saveRow])
+        let configCard = makeLANGroupedCard(
+            title: "端口与身份认证",
+            rows: [portRow, authRow, userRow, passRow, saveRow],
+            footer: "修改端口或认证凭据后点击「保存并应用」；若局域网代理正在运行，将自动重载代理核心使新配置生效。"
+        )
         stack.addArrangedSubview(configCard)
         configCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
     private func buildLANGatewayDetail(in stack: NSStackView) {
-        let title = LANThemedLabel("局域网网关（透明旁路由）", size: 18, weight: .bold, tone: .primary)
         let badge = LANThemedLabel("Phase 2 规划中", size: 12, weight: .semibold, tone: .accent)
-        let headerRow = NSStackView(views: [title, NSView(), badge])
-        headerRow.orientation = .horizontal
-        headerRow.alignment = .centerY
+        let headerRow = makeLANRow(
+            icon: "wifi.router",
+            title: "局域网网关（透明旁路由）",
+            subtitle: "基于 root TUN 服务 + 内核转发 + pf NAT + :53 DNS 接管",
+            trailing: badge
+        )
 
         let desc = LANThemedLabel(
-            "局域网网关模式将复用 TungBox 的 root TUN 守护进程，在开启后自动启用内核 IPv4 转发、pf NAT 规则与 :53 DNS 接管。\n\n同一局域网下的手机、Apple TV、Switch 等设备只需将默认网关与 DNS 设为本机局域网 IP，即可透明走代理，无需逐个配置代理端口。\n\n该模式与「局域网代理」互斥切换，将在下一阶段（Phase 2）中完整上线。",
-            size: 13,
+            "同一局域网下的手机、Apple TV、Switch 等设备只需将默认网关与 DNS 设为本机局域网 IP，即可透明走代理，无需逐个配置代理端口。\n\n该模式与「局域网代理」互斥切换，将在 Phase 2 中完整上线。",
+            size: 12.5,
             tone: .secondary
         )
         desc.lineBreakMode = .byWordWrapping
         desc.maximumNumberOfLines = 0
         desc.usesSingleLineMode = false
+        desc.cell?.wraps = true
 
-        let card = makeLANCard(views: [headerRow, desc])
+        let card = makeLANPanel(rows: [headerRow, desc])
         stack.addArrangedSubview(card)
         card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
     private func buildLANDeviceDetail(_ device: LANDeviceSnapshot, in stack: NSStackView) {
-        let iconView = NSImageView()
-        iconView.image = NSImage(systemSymbolName: device.icon.rawValue, accessibilityDescription: nil)
-        iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 24, weight: .medium)
-        iconView.contentTintColor = device.isOnline ? MD3.primary : MD3.onSurfaceVariant
-        iconView.translatesAutoresizingMaskIntoConstraints = false
-        iconView.widthAnchor.constraint(equalToConstant: 32).isActive = true
-        iconView.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        let iconView = LANThemedIconView(
+            symbol: device.icon.rawValue,
+            pointSize: 22,
+            weight: .medium,
+            tone: device.isOnline ? .primary : .secondary
+        )
+        iconView.widthAnchor.constraint(equalToConstant: 28).isActive = true
+        iconView.heightAnchor.constraint(equalToConstant: 28).isActive = true
 
-        let nameLabel = LANThemedLabel(device.displayName, size: 18, weight: .bold, tone: .primary)
+        let nameLabel = LANThemedLabel(device.displayName, size: 16, weight: .semibold, tone: .primary)
         let stateText = device.isOnline ? "在线 · \(device.accessType.displayName)" : "离线 · 最近活跃 \(formatRelativeLANTime(device.lastSeenAt))"
         let stateLabel = LANThemedLabel(stateText, size: 12, tone: device.isOnline ? .success : .secondary)
         let nameStack = NSStackView(views: [nameLabel, stateLabel])
@@ -867,88 +1010,208 @@ extension MainWindowController {
         nameStack.alignment = .leading
         nameStack.spacing = 2
 
-        let editBtn = MD3Button()
-        editBtn.title = "编辑备注"
-        editBtn.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
-        editBtn.style = .tonal
-        editBtn.target = self
-        editBtn.action = #selector(editSelectedLANDeviceClicked)
-        editBtn.translatesAutoresizingMaskIntoConstraints = false
-        editBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        let editBtn = MD3Button.makeIconButton(
+            symbol: "pencil",
+            tooltip: "编辑设备备注",
+            style: .icon,
+            target: self,
+            action: #selector(editSelectedLANDeviceClicked)
+        )
 
-        let inspectBtn = MD3Button()
-        inspectBtn.title = "查看连接"
-        inspectBtn.image = NSImage(systemSymbolName: "arrow.left.arrow.right", accessibilityDescription: nil)
-        inspectBtn.style = .filled
-        inspectBtn.target = self
-        inspectBtn.action = #selector(inspectSelectedLANDeviceConnectionsClicked)
-        inspectBtn.translatesAutoresizingMaskIntoConstraints = false
-        inspectBtn.heightAnchor.constraint(equalToConstant: 32).isActive = true
+        let inspectBtn = MD3Button.makeIconButton(
+            symbol: "arrow.left.arrow.right",
+            tooltip: "在连接页查看此设备流量",
+            style: .iconPrimary,
+            target: self,
+            action: #selector(inspectSelectedLANDeviceConnectionsClicked)
+        )
 
-        let headerRow = NSStackView(views: [iconView, nameStack, NSView(), editBtn, inspectBtn])
+        let spacer = NSView()
+        spacer.translatesAutoresizingMaskIntoConstraints = false
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+
+        let headerRow = NSStackView(views: [iconView, nameStack, spacer, editBtn, inspectBtn])
         headerRow.orientation = .horizontal
         headerRow.alignment = .centerY
         headerRow.spacing = 12
+        headerRow.translatesAutoresizingMaskIntoConstraints = false
 
-        let headerCard = makeLANCard(views: [headerRow])
+        let headerCard = makeLANPanel(rows: [headerRow])
         stack.addArrangedSubview(headerCard)
         headerCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
-        let rows: [(String, String)] = [
-            ("IP 地址", device.ip),
-            ("MAC 地址", device.mac ?? "暂未解析"),
-            ("接入方式", device.accessType.displayName),
-            ("当前活跃连接", "\(device.activeConnections)"),
-            ("实时速率", "↑ \(formatBytes(device.uploadSpeed))/s   ↓ \(formatBytes(device.downloadSpeed))/s"),
-            ("累计流量", "↑ \(formatBytes(SaturatingArithmetic.clampedInt(device.totalUpload)))   ↓ \(formatBytes(SaturatingArithmetic.clampedInt(device.totalDownload)))"),
-            ("最近活跃", formatExactLANTime(device.lastSeenAt))
+        let items: [(icon: String, key: String, value: String, mono: Bool)] = [
+            ("network", "IP 地址", device.ip, true),
+            ("cpu", "MAC 地址", device.mac ?? "暂未解析", true),
+            ("point.3.connected.trianglepath.dotted", "接入方式", device.accessType.displayName, false),
+            ("arrow.left.arrow.right", "当前活跃连接", "\(device.activeConnections)", true),
+            ("speedometer", "实时速率", "↑ \(formatBytes(device.uploadSpeed))/s   ↓ \(formatBytes(device.downloadSpeed))/s", true),
+            ("chart.bar", "累计流量", "↑ \(formatBytes(SaturatingArithmetic.clampedInt(device.totalUpload)))   ↓ \(formatBytes(SaturatingArithmetic.clampedInt(device.totalDownload)))", true),
+            ("clock", "最近活跃", formatExactLANTime(device.lastSeenAt), true)
         ]
 
-        let detailViews: [NSView] = rows.map { key, value in
-            let k = LANThemedLabel(key, size: 13, weight: .medium, tone: .secondary)
-            let v = LANThemedLabel(value, size: 13, weight: .medium, tone: .primary, monospaced: key == "IP 地址" || key == "MAC 地址")
-            v.isSelectable = true
-            let row = NSStackView(views: [k, NSView(), v])
-            row.orientation = .horizontal
-            row.alignment = .centerY
-            return row
+        let statRows = items.map { item -> NSView in
+            let valueLabel = LANThemedLabel(item.value, size: 13, weight: .medium, tone: .primary, monospaced: item.mono)
+            valueLabel.isSelectable = true
+            return makeLANRow(icon: item.icon, title: item.key, trailing: valueLabel)
         }
 
-        let statsCard = makeLANCard(title: "设备详情与流量统计", views: detailViews)
+        let statsCard = makeLANGroupedCard(title: "设备详情与流量统计", rows: statRows)
         stack.addArrangedSubview(statsCard)
         statsCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
-    private func makeLANCard(title: String? = nil, views: [NSView]) -> MD3Panel {
+    // MARK: - MD3 Grouped Card Helpers (Zero Observer Growth)
+
+    private func makeLANRow(
+        icon: String,
+        title: String,
+        subtitle: String? = nil,
+        trailing: NSView,
+        alignTop: Bool = false
+    ) -> NSView {
+        let container = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+
+        let iconView = LANThemedIconView(symbol: icon, pointSize: 15, weight: .regular, tone: .secondary)
+
+        let titleLabel = LANThemedLabel(title, size: 13.5, weight: .medium, tone: .primary)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.maximumNumberOfLines = 1
+
+        let textStack = NSStackView(views: [titleLabel])
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        if let subtitle, !subtitle.isEmpty {
+            let subLabel = LANThemedLabel(subtitle, size: 11.5, weight: .regular, tone: .secondary)
+            subLabel.lineBreakMode = .byWordWrapping
+            subLabel.maximumNumberOfLines = alignTop ? 3 : 2
+            subLabel.usesSingleLineMode = false
+            subLabel.cell?.wraps = true
+            textStack.addArrangedSubview(subLabel)
+        }
+
+        trailing.translatesAutoresizingMaskIntoConstraints = false
+        trailing.setContentHuggingPriority(.required, for: .horizontal)
+        trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        container.addSubview(iconView)
+        container.addSubview(textStack)
+        container.addSubview(trailing)
+
+        if alignTop {
+            NSLayoutConstraint.activate([
+                iconView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                iconView.topAnchor.constraint(equalTo: container.topAnchor, constant: 12),
+                iconView.widthAnchor.constraint(equalToConstant: 20),
+                iconView.heightAnchor.constraint(equalToConstant: 20),
+
+                textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
+                textStack.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+                textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -16),
+                textStack.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -10),
+
+                trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                trailing.topAnchor.constraint(equalTo: container.topAnchor, constant: 10),
+                trailing.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -10)
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                container.heightAnchor.constraint(greaterThanOrEqualToConstant: subtitle == nil ? 44 : 52),
+
+                iconView.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                iconView.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+                iconView.widthAnchor.constraint(equalToConstant: 20),
+                iconView.heightAnchor.constraint(equalToConstant: 20),
+
+                textStack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
+                textStack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+                textStack.trailingAnchor.constraint(lessThanOrEqualTo: trailing.leadingAnchor, constant: -16),
+
+                trailing.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                trailing.centerYAnchor.constraint(equalTo: container.centerYAnchor)
+            ])
+        }
+
+        return container
+    }
+
+    private func makeLANPanel(rows: [NSView]) -> MD3Panel {
         let panel = MD3Panel()
         panel.type = .filled
         panel.translatesAutoresizingMaskIntoConstraints = false
 
-        let stack = NSStackView()
+        var arranged: [NSView] = []
+        for (index, row) in rows.enumerated() {
+            arranged.append(row)
+            if index < rows.count - 1 {
+                arranged.append(LANRowDividerView())
+            }
+        }
+
+        let stack = NSStackView(views: arranged)
         stack.orientation = .vertical
+        stack.spacing = 6
         stack.alignment = .leading
-        stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
-
-        if let title {
-            let header = LANThemedLabel(title, size: 14, weight: .semibold, tone: .primary)
-            stack.addArrangedSubview(header)
-        }
-
-        for item in views {
-            item.translatesAutoresizingMaskIntoConstraints = false
-            stack.addArrangedSubview(item)
-            item.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        }
-
         panel.addSubview(stack)
+
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 18),
-            stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -18),
-            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 16),
-            stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -16)
+            stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -10)
         ])
+        for item in arranged {
+            item.leadingAnchor.constraint(equalTo: stack.leadingAnchor).isActive = true
+            item.trailingAnchor.constraint(equalTo: stack.trailingAnchor).isActive = true
+        }
         return panel
+    }
+
+    private func makeLANGroupedCard(title: String, rows: [NSView], footer: String? = nil) -> NSView {
+        let section = NSView()
+        section.translatesAutoresizingMaskIntoConstraints = false
+
+        let header = LANThemedLabel(title, size: 13, weight: .semibold, tone: .secondary)
+        let panel = makeLANPanel(rows: rows)
+
+        section.addSubview(header)
+        section.addSubview(panel)
+
+        var constraints = [
+            header.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: 10),
+            header.trailingAnchor.constraint(equalTo: section.trailingAnchor, constant: -10),
+            header.topAnchor.constraint(equalTo: section.topAnchor),
+
+            panel.leadingAnchor.constraint(equalTo: section.leadingAnchor),
+            panel.trailingAnchor.constraint(equalTo: section.trailingAnchor),
+            panel.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 8)
+        ]
+
+        if let footer, !footer.isEmpty {
+            let footerLabel = LANThemedLabel(footer, size: 11.5, tone: .secondary)
+            footerLabel.lineBreakMode = .byWordWrapping
+            footerLabel.maximumNumberOfLines = 0
+            footerLabel.usesSingleLineMode = false
+            footerLabel.cell?.wraps = true
+            footerLabel.cell?.isScrollable = false
+            section.addSubview(footerLabel)
+            constraints.append(contentsOf: [
+                footerLabel.leadingAnchor.constraint(equalTo: section.leadingAnchor, constant: 12),
+                footerLabel.trailingAnchor.constraint(equalTo: section.trailingAnchor, constant: -12),
+                footerLabel.topAnchor.constraint(equalTo: panel.bottomAnchor, constant: 8),
+                footerLabel.bottomAnchor.constraint(equalTo: section.bottomAnchor)
+            ])
+        } else {
+            constraints.append(panel.bottomAnchor.constraint(equalTo: section.bottomAnchor))
+        }
+
+        NSLayoutConstraint.activate(constraints)
+        return section
     }
 
     // MARK: - Actions
@@ -1066,7 +1329,7 @@ extension MainWindowController {
         let nameField = MD3TextField(string: device.customName ?? "")
         nameField.placeholderString = "例如：我的 iPhone / 客厅 Apple TV"
         nameField.translatesAutoresizingMaskIntoConstraints = false
-        nameField.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        nameField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let iconPopup = MD3PopUpButton()
         iconPopup.removeAllItems()
@@ -1077,7 +1340,7 @@ extension MainWindowController {
             iconPopup.selectItem(at: idx)
         }
         iconPopup.translatesAutoresizingMaskIntoConstraints = false
-        iconPopup.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        iconPopup.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
 
         let form = NSStackView(views: [
             LANThemedLabel("设备名称", size: 12, weight: .medium, tone: .secondary),

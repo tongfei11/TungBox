@@ -71,12 +71,12 @@ final class LANSharingTests: XCTestCase {
     }
 
     func testLANProxyPortValidationAndPasswordFilePermissions() throws {
-        XCTAssertNotNil(LANSharingConfig.validateProxyPort(80, localMixedPort: 7890))
-        XCTAssertNotNil(LANSharingConfig.validateProxyPort(70000, localMixedPort: 7890))
-        XCTAssertNotNil(LANSharingConfig.validateProxyPort(7890, localMixedPort: 7890))
-        XCTAssertNotNil(LANSharingConfig.validateProxyPort(9090, localMixedPort: 7890))
-        XCTAssertNotNil(LANSharingConfig.validateProxyPort(TungBoxConfig.tunDaemonClashPort, localMixedPort: 7890))
-        XCTAssertNil(LANSharingConfig.validateProxyPort(7891, localMixedPort: 7890))
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(80, localMixedPort: TungBoxConfig.mixedPort))
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(70000, localMixedPort: TungBoxConfig.mixedPort))
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(TungBoxConfig.mixedPort, localMixedPort: TungBoxConfig.mixedPort))
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(TungBoxConfig.userClashAPIPort, localMixedPort: TungBoxConfig.mixedPort))
+        XCTAssertNotNil(LANSharingConfig.validateProxyPort(TungBoxConfig.tunDaemonClashPort, localMixedPort: TungBoxConfig.mixedPort))
+        XCTAssertNil(LANSharingConfig.validateProxyPort(LANSharingConfig.defaultProxyPort, localMixedPort: TungBoxConfig.mixedPort))
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("TungBox-LANPass-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -138,7 +138,7 @@ final class LANSharingTests: XCTestCase {
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 
         let firstBatch: [Int: [ConnectionInfo]] = [
-            9090: [
+            TungBoxConfig.userClashAPIPort: [
                 ConnectionInfo(id: "local", network: "tcp", status: "成功", source: "127.0.0.1:51234", destination: "example.com:443", rule: "MATCH", outbound: "proxy", upload: 100, download: 200, inboundTag: "mixed-in"),
                 ConnectionInfo(id: "self-lan", network: "tcp", status: "成功", source: "192.168.1.10:51235", destination: "example.com:443", rule: "MATCH", outbound: "proxy", upload: 100, download: 200, inboundTag: "lan-mixed-in"),
                 ConnectionInfo(id: "fakeip", network: "tcp", status: "成功", source: "198.18.0.5", destination: "example.com:443", rule: "MATCH", outbound: "proxy", upload: 100, download: 200),
@@ -168,7 +168,7 @@ final class LANSharingTests: XCTestCase {
         // Second poll 2 seconds later: phone-1 adds traffic, tv-1 disconnects.
         let t1 = t0.addingTimeInterval(2)
         let secondBatch: [Int: [ConnectionInfo]] = [
-            9090: [
+            TungBoxConfig.userClashAPIPort: [
                 ConnectionInfo(id: "phone-1", network: "tcp", status: "成功", source: "192.168.1.55:49152", destination: "apple.com:443", rule: "MATCH", outbound: "proxy", upload: 2_000, download: 8_000, inboundTag: "lan-mixed-in")
             ]
         ]
@@ -229,7 +229,7 @@ final class LANSharingTests: XCTestCase {
             systemProxyEnabled: false,
             tunEnabled: false,
             lanProxyEnabled: true,
-            mixedProxyPort: 7890,
+            mixedProxyPort: TungBoxConfig.mixedPort,
             reason: "开启局域网代理",
             forceRestart: false,
             refreshNodeDelays: false
@@ -253,7 +253,7 @@ final class LANSharingTests: XCTestCase {
             systemProxyEnabled: false,
             tunEnabled: false,
             lanProxyEnabled: false,
-            mixedProxyPort: 7890,
+            mixedProxyPort: TungBoxConfig.mixedPort,
             reason: "关闭局域网代理",
             forceRestart: false,
             refreshNodeDelays: false
