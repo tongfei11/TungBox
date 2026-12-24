@@ -687,6 +687,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         // Composite controls keep internal init-owned size constraints (`width=52/height=28`, `height=24`);
         // only detach them and drop cached layer backing images.
         let compositeControls: [NSView] = [
+            statusChip, tunStatusChip,
             serviceSwitch, tunSwitch,
             homeSystemProxyRadio, homeTunRadio, settingsSystemProxyRadio, settingsTunRadio,
             settingsSystemProxyCheckbox, settingsLaunchAtLoginCheckbox, settingsStartSilentlyCheckbox,
@@ -700,7 +701,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
         // Other reused leaf views only hold external self-sizing (`secondItem == nil`) constraints from `make*View()`.
         let reusableLeafViews: [NSView] = [
-            statusChip, tunStatusChip, modeControl, nodesModeControl, trafficPeriodControl, connectionSourceFilterControl,
+            modeControl, nodesModeControl, trafficPeriodControl, connectionSourceFilterControl,
             homeProfileSelectorPopup, trayIconStylePopup, dnsStrategyPopup, tunStackPopup,
             externalIPRefreshButton, tunServiceToggleButton, tunServiceReinstallButton, tunServiceReloadButton,
             ruleSearchField, connectionFilterField,

@@ -12,7 +12,7 @@ final class TunServiceTests: XCTestCase {
             XCTAssertEqual(assignment, "TUN_DNS_ADDR=\"\(TUNAddressPlan.dnsIPv4)\"")
             XCTAssertTrue(TunServiceManager.serviceDefinitionIsCurrent(script: script, plist: plist))
 
-            let staleVersion = script.replacingOccurrences(of: "2026-12-tun-recovery-v29", with: "2026-12-tun-recovery-v28")
+            let staleVersion = script.replacingOccurrences(of: "2026-12-tun-recovery-v30", with: "2026-12-tun-recovery-v29")
             XCTAssertFalse(TunServiceManager.serviceDefinitionIsCurrent(script: staleVersion, plist: plist))
             XCTAssertTrue(script.contains("apply_lan_gateway"))
             XCTAssertTrue(script.contains("teardown_lan_gateway"))

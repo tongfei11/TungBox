@@ -778,7 +778,7 @@ enum TunServiceManager {
         GATEWAY_PF_TOKEN=\(shellQuote(gatewayPFTokenPath))
         TUN_DNS_ADDR="\(tunDNSIPv4Address)"
         CHILD=""
-        SCRIPT_VERSION="2026-12-tun-recovery-v29"
+        SCRIPT_VERSION="2026-12-tun-recovery-v30"
         REQUEST_MAX_AGE=30
         CLEANING_UP=0
         LOG_MAX_BYTES=1048576
@@ -1016,54 +1016,40 @@ enum TunServiceManager {
         }
 
         apply_lan_gateway() {
-          if ! has_gateway_request; then
-            teardown_lan_gateway
-            return 0
-          fi
+          has_gateway_request || return 0
           phys="$(active_physical_interface)"
-          if [ -z "$phys" ]; then
-            echo "$(date '+%Y-%m-%d %H:%M:%S') LAN gateway skipped: no active physical interface" >> "$LOG"
-            return 0
+          [ -n "$phys" ] || return 1
+          orig_fwd="$(/usr/sbin/sysctl -n net.inet.ip.forwarding 2>>"$LOG")" || return 1
+          case "$orig_fwd" in 0|1) ;; *) return 1 ;; esac
+          (umask 077; echo "$orig_fwd" > "$GATEWAY_FWD_BACKUP.tmp") &&
+            mv -f "$GATEWAY_FWD_BACKUP.tmp" "$GATEWAY_FWD_BACKUP" || return 1
+          pf_out="$(/sbin/pfctl -E 2>&1)" || return 1
+          pf_token="$(echo "$pf_out" | awk '/Token/{print $NF; exit}')"
+          case "$pf_token" in ''|*[!0-9]*) return 1 ;; esac
+          if ! (umask 077; echo "$pf_token" > "$GATEWAY_PF_TOKEN.tmp" && mv -f "$GATEWAY_PF_TOKEN.tmp" "$GATEWAY_PF_TOKEN"); then
+            /sbin/pfctl -X "$pf_token" >>"$LOG" 2>&1
+            return 1
           fi
-          if [ ! -f "$GATEWAY_FWD_BACKUP" ]; then
-            orig_fwd="$(/usr/sbin/sysctl -n net.inet.ip.forwarding 2>/dev/null || echo 0)"
-            echo "$orig_fwd" > "$GATEWAY_FWD_BACKUP"
-            chown root:wheel "$GATEWAY_FWD_BACKUP" 2>/dev/null || true
-            chmod 600 "$GATEWAY_FWD_BACKUP" 2>/dev/null || true
-          fi
-          /usr/sbin/sysctl -w net.inet.ip.forwarding=1 >/dev/null 2>&1 || true
-
-          if [ ! -f "$GATEWAY_PF_TOKEN" ]; then
-            pf_out="$(/sbin/pfctl -E 2>&1 || true)"
-            pf_token="$(echo "$pf_out" | awk '/Token/{print $NF; exit}')"
-            if [ -n "$pf_token" ]; then
-              echo "$pf_token" > "$GATEWAY_PF_TOKEN"
-              chown root:wheel "$GATEWAY_PF_TOKEN" 2>/dev/null || true
-              chmod 600 "$GATEWAY_PF_TOKEN" 2>/dev/null || true
-            fi
-          fi
-          printf 'nat on %s inet from (%s:network) to !(%s:network) -> (%s)\n' "$phys" "$phys" "$phys" "$phys" | /sbin/pfctl -a "$GATEWAY_ANCHOR" -f - >/dev/null 2>&1 || true
+          printf 'nat on %s inet from (%s:network) to !(%s:network) -> (%s)\n' "$phys" "$phys" "$phys" "$phys" | /sbin/pfctl -a "$GATEWAY_ANCHOR" -f - >>"$LOG" 2>&1 || return 1
+          /usr/sbin/sysctl -w net.inet.ip.forwarding=1 >>"$LOG" 2>&1 || return 1
           echo "$(date '+%Y-%m-%d %H:%M:%S') LAN gateway enabled (forwarding=1, pf anchor=$GATEWAY_ANCHOR on $phys)" >> "$LOG"
         }
 
         teardown_lan_gateway() {
-          if [ -f "$GATEWAY_PF_TOKEN" ] || [ -f "$GATEWAY_FWD_BACKUP" ]; then
-            /sbin/pfctl -a "$GATEWAY_ANCHOR" -F all >/dev/null 2>&1 || true
+          if [ -f "$GATEWAY_FWD_BACKUP" ]; then
+            orig_fwd="$(cat "$GATEWAY_FWD_BACKUP")" || return 1
+            case "$orig_fwd" in 0|1) ;; *) return 1 ;; esac
+            /usr/sbin/sysctl -w "net.inet.ip.forwarding=$orig_fwd" >>"$LOG" 2>&1 || return 1
+            rm -f "$GATEWAY_FWD_BACKUP" || return 1
           fi
           if [ -f "$GATEWAY_PF_TOKEN" ]; then
-            pf_token="$(cat "$GATEWAY_PF_TOKEN" 2>/dev/null || true)"
-            if [ -n "$pf_token" ]; then
-              /sbin/pfctl -X "$pf_token" >/dev/null 2>&1 || true
-            fi
-            rm -f "$GATEWAY_PF_TOKEN"
+            /sbin/pfctl -a "$GATEWAY_ANCHOR" -F all >>"$LOG" 2>&1 || return 1
+            pf_token="$(cat "$GATEWAY_PF_TOKEN")" || return 1
+            # A reboot or pf reset can invalidate the reference after the anchor is gone.
+            /sbin/pfctl -X "$pf_token" >>"$LOG" 2>&1 || echo "LAN gateway pf reference release failed" >> "$LOG"
+            rm -f "$GATEWAY_PF_TOKEN" || return 1
           fi
-          if [ -f "$GATEWAY_FWD_BACKUP" ]; then
-            orig_fwd="$(cat "$GATEWAY_FWD_BACKUP" 2>/dev/null || echo 0)"
-            case "$orig_fwd" in 0|1) ;; *) orig_fwd=0 ;; esac
-            /usr/sbin/sysctl -w "net.inet.ip.forwarding=$orig_fwd" >/dev/null 2>&1 || true
-            rm -f "$GATEWAY_FWD_BACKUP"
-            echo "$(date '+%Y-%m-%d %H:%M:%S') LAN gateway cleaned up (forwarding=$orig_fwd)" >> "$LOG"
-          fi
+          return 0
         }
 
         clean_routes() {
@@ -1161,6 +1147,11 @@ enum TunServiceManager {
 
         echo "$(date '+%Y-%m-%d %H:%M:%S') TUN service started" >> "$LOG"
         while true; do
+          if ! teardown_lan_gateway; then
+            echo "LAN gateway cleanup failed; retrying" >> "$LOG"
+            sleep 5
+            continue
+          fi
           if ! has_request; then
             if request_is_stale; then
               echo "$(date '+%Y-%m-%d %H:%M:%S') removing stale TUN request" >> "$LOG"
@@ -1187,7 +1178,12 @@ enum TunServiceManager {
             CHILD=$!
             echo "$CHILD" > "$PIDFILE"
             flush_dns_after_tun_up
-            apply_lan_gateway
+            if ! apply_lan_gateway; then
+              echo "LAN gateway setup failed; rolling back" >> "$LOG"
+              shutdown_child
+              sleep 5
+              continue
+            fi
             while kill -0 "$CHILD" >/dev/null 2>&1; do
               if ! has_request; then
                 echo "$(date '+%Y-%m-%d %H:%M:%S') stopping sing-box TUN" >> "$LOG"
@@ -1299,7 +1295,7 @@ enum TunServiceManager {
             && script.contains("clean_routes")
             && script.contains("wait_for_pid_exit")
             && script.contains("stop_pid")
-            && script.contains("2026-12-tun-recovery-v29")
+            && script.contains("2026-12-tun-recovery-v30")
             && script.contains("apply_lan_gateway")
             && script.contains("teardown_lan_gateway")
             && script.contains(gatewayAnchor)
