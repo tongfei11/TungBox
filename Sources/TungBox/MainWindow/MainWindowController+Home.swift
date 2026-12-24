@@ -195,6 +195,7 @@ extension MainWindowController {
         let tunCard = homeCard(title: "TUN 模式", iconName: "network.badge.shield.half.filled", views: [tunControlRow])
 
         // Card 3: 出站模式
+        modeControl.customFontSize = 12
         modeControl.items = ["直接连接", "全局代理", "规则判定"]
         modeControl.target = self
         modeControl.action = #selector(modeChanged)
