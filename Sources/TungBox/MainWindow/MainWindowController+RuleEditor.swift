@@ -120,7 +120,6 @@ extension MainWindowController {
     @objc func pickRunningAppForRule(_ sender: NSButton) {
         // Only meaningful for PROCESS-NAME; ignore for any other type.
         guard selectedRuleType == "PROCESS-NAME" else { return }
-        let menu = NSMenu()
         let apps = NSWorkspace.shared.runningApplications
             .filter { $0.activationPolicy == .regular }
             .compactMap { app -> (name: String, process: String)? in
@@ -128,16 +127,20 @@ extension MainWindowController {
                 return (app.localizedName ?? process, process)
             }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        var items: [NSMenuItem] = []
         if apps.isEmpty {
-            menu.addItem(withTitle: "没有检测到运行中的应用", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: "没有检测到运行中的应用", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            items.append(empty)
+        } else {
+            for app in apps {
+                let item = NSMenuItem(title: "\(app.name)  ·  \(app.process)", action: #selector(runningAppPicked(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = app.process
+                items.append(item)
+            }
         }
-        for app in apps {
-            let item = NSMenuItem(title: "\(app.name)  ·  \(app.process)", action: #selector(runningAppPicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = app.process
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+        presentRulePickerMenu(anchor: sender, items: items)
     }
 
     @objc func runningAppPicked(_ sender: NSMenuItem) {
@@ -150,17 +153,45 @@ extension MainWindowController {
         // current config so the user can't reference a non-existent tag.
         guard selectedRuleType == "RULE-SET" else { return }
         let tags = currentRouteRuleSets().compactMap { $0["tag"] as? String }
-        let menu = NSMenu()
+        var items: [NSMenuItem] = []
         if tags.isEmpty {
-            menu.addItem(withTitle: "当前配置没有规则集", action: nil, keyEquivalent: "")
+            let empty = NSMenuItem(title: "当前配置没有规则集", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            items.append(empty)
+        } else {
+            for tag in tags {
+                let item = NSMenuItem(title: tag, action: #selector(ruleSetPicked(_:)), keyEquivalent: "")
+                item.target = self
+                item.representedObject = tag
+                items.append(item)
+            }
         }
-        for tag in tags {
-            let item = NSMenuItem(title: tag, action: #selector(ruleSetPicked(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = tag
-            menu.addItem(item)
-        }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
+        presentRulePickerMenu(anchor: sender, items: items)
+    }
+
+    private func presentRulePickerMenu(anchor: NSView, items: [NSMenuItem]) {
+        activeContextMenu?.close()
+        activeContextMenu = nil
+        let controller = MD3DropdownMenuController(
+            anchor: anchor,
+            items: items,
+            selectedIndex: -1,
+            font: .systemFont(ofSize: 13),
+            alignTrailing: true,
+            minWidth: 200,
+            onSelect: { [weak self] index in
+                guard let self, items.indices.contains(index) else { return }
+                let item = items[index]
+                if let action = item.action {
+                    NSApp.sendAction(action, to: item.target ?? self, from: item)
+                }
+            },
+            onDismiss: { [weak self] in
+                self?.activeContextMenu = nil
+            }
+        )
+        activeContextMenu = controller
+        controller.show()
     }
 
     @objc func ruleSetPicked(_ sender: NSMenuItem) {

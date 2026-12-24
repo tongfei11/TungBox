@@ -96,7 +96,9 @@ extension MainWindowController {
         rulesTable.columnAutoresizingStyle = .noColumnAutoresizing
         rulesTable.gridStyleMask = [.solidHorizontalGridLineMask]
         rulesTable.gridColor = MD3.outlineVariant.withAlphaComponent(0.25)
-        rulesTable.menu = ruleContextMenu()
+        rulesTable.onContextMenu = { [weak self] row, screenPoint in
+            self?.showRuleContextMenu(forRow: row, at: screenPoint)
+        }
         rulesTable.target = self
         rulesTable.action = #selector(rulesTableClicked(_:))
         rulesTable.doubleAction = #selector(rulesTableDoubleClicked(_:))
@@ -149,46 +151,75 @@ extension MainWindowController {
         return column
     }
 
-    private func ruleContextMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.delegate = self   // items are built dynamically in menuWillOpen
-        return menu
-    }
+    private func showRuleContextMenu(forRow row: Int, at screenPoint: NSPoint) {
+        activeContextMenu?.close()
+        activeContextMenu = nil
 
-    func menuWillOpen(_ menu: NSMenu) {
-        guard menu == rulesTable.menu else { return }
-        let row = rulesTable.clickedRow
         if row >= 0 {
             rulesTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
         }
-        menu.removeAllItems()
         let rows = filteredRuleRows()
-        guard rows.indices.contains(rulesTable.selectedRow) else { return }
+        guard rows.indices.contains(rulesTable.selectedRow), let window else { return }
         let selected = rows[rulesTable.selectedRow]
 
-        func add(_ title: String, _ action: Selector) {
+        var items: [NSMenuItem] = []
+        func add(_ title: String, symbol: String, destructive: Bool = false, _ action: Selector) {
             let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = self
-            menu.addItem(item)
+            if let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
+                icon.isTemplate = true
+                item.image = icon
+            }
+            if destructive {
+                item.attributedTitle = NSAttributedString(
+                    string: title,
+                    attributes: [.foregroundColor: MD3.error, .font: NSFont.systemFont(ofSize: 13, weight: .medium)]
+                )
+            }
+            items.append(item)
         }
 
         if selected.customRuleID != nil {
-            add("编辑自定义规则", #selector(editCustomRuleClicked))
-            add("\(selected.enableActionTitle)自定义规则", #selector(toggleSelectedCustomRuleEnabled))
-            menu.addItem(.separator())
-            add("删除自定义规则", #selector(deleteCustomRuleClicked))
+            add("编辑自定义规则", symbol: "pencil", #selector(editCustomRuleClicked))
+            add("\(selected.enableActionTitle)自定义规则", symbol: "power", #selector(toggleSelectedCustomRuleEnabled))
+            items.append(.separator())
+            add("删除自定义规则", symbol: "trash", destructive: true, #selector(deleteCustomRuleClicked))
         } else if let setID = selected.ruleSetID, customRuleSets.contains(where: { $0.id == setID }) {
-            add("编辑规则集", #selector(editRuleSetClicked))
-            add("\(selected.enableActionTitle)规则集", #selector(toggleRuleSetEnabledClicked))
-            menu.addItem(.separator())
-            add("删除规则集", #selector(deleteRuleSetClicked))
+            add("编辑规则集", symbol: "pencil", #selector(editRuleSetClicked))
+            add("\(selected.enableActionTitle)规则集", symbol: "power", #selector(toggleRuleSetEnabledClicked))
+            items.append(.separator())
+            add("删除规则集", symbol: "trash", destructive: true, #selector(deleteRuleSetClicked))
         } else if selected.ruleSetInvalidURL != nil {
-            add("在访达中显示", #selector(revealInvalidRuleSetClicked))
-            menu.addItem(.separator())
-            add("删除无效规则集文件", #selector(deleteInvalidRuleSetClicked))
+            add("在访达中显示", symbol: "folder", #selector(revealInvalidRuleSetClicked))
+            items.append(.separator())
+            add("删除无效规则集文件", symbol: "trash", destructive: true, #selector(deleteInvalidRuleSetClicked))
         } else if selected.ruleSetExpansionKey != nil {
-            add(selected.isRuleSetExpanded ? "收起规则集内容" : "展开规则集内容", #selector(toggleSelectedRuleSetExpansionClicked))
+            add(
+                selected.isRuleSetExpanded ? "收起规则集内容" : "展开规则集内容",
+                symbol: selected.isRuleSetExpanded ? "chevron.up" : "chevron.down",
+                #selector(toggleSelectedRuleSetExpansionClicked)
+            )
         }
+
+        guard !items.isEmpty else { return }
+        let controller = MD3DropdownMenuController(
+            screenPoint: screenPoint,
+            parentWindow: window,
+            items: items,
+            minWidth: 168,
+            onSelect: { [weak self] index in
+                guard let self, items.indices.contains(index) else { return }
+                let item = items[index]
+                if let action = item.action {
+                    NSApp.sendAction(action, to: item.target ?? self, from: item)
+                }
+            },
+            onDismiss: { [weak self] in
+                self?.activeContextMenu = nil
+            }
+        )
+        activeContextMenu = controller
+        controller.show()
     }
 
     /// The rule set for the currently-selected rule-set row, if any.

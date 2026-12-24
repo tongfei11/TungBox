@@ -468,7 +468,7 @@ extension MainWindowController {
             headerRightViews.append(makeCustomGroupCardButton(title: "编辑", style: .text) { [weak self] in
                 self?.editCustomNodeGroup(customMeta)
             })
-            headerRightViews.append(makeCustomGroupCardButton(title: "删除", style: .text) { [weak self] in
+            headerRightViews.append(makeCustomGroupCardButton(title: "删除", style: .textDestructive) { [weak self] in
                 self?.deleteCustomNodeGroup(customMeta)
             })
         }
@@ -594,15 +594,15 @@ extension MainWindowController {
         let button = MD3Button()
         button.title = title
         button.style = style
-        button.customFontSize = 11
+        button.customFontSize = 11.5
         button.tag = nextNodeTileTag
         nextNodeTileTag += 1
         customGroupButtonActions[button.tag] = action
         button.target = self
         button.action = #selector(customGroupCardActionClicked(_:))
         button.translatesAutoresizingMaskIntoConstraints = false
-        button.heightAnchor.constraint(equalToConstant: 24).isActive = true
-        button.widthAnchor.constraint(equalToConstant: 46).isActive = true
+        button.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        button.widthAnchor.constraint(equalToConstant: 50).isActive = true
         return button
     }
 
@@ -636,7 +636,7 @@ extension MainWindowController {
         let editBtn = makeCustomGroupCardButton(title: "编辑", style: .text) { [weak self] in
             self?.editCustomNodeGroup(group)
         }
-        let deleteBtn = makeCustomGroupCardButton(title: "删除", style: .text) { [weak self] in
+        let deleteBtn = makeCustomGroupCardButton(title: "删除", style: .textDestructive) { [weak self] in
             self?.deleteCustomNodeGroup(group)
         }
         let actions = NSStackView(views: [toggleBtn, editBtn, deleteBtn])

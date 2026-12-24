@@ -141,7 +141,9 @@ extension MainWindowController {
         connectionsTable.rowHeight = 38
         connectionsTable.gridStyleMask = [.solidHorizontalGridLineMask]
         connectionsTable.gridColor = MD3.outlineVariant.withAlphaComponent(0.25)
-        connectionsTable.menu = connectionContextMenu()
+        connectionsTable.onContextMenu = { [weak self] row, screenPoint in
+            self?.showConnectionContextMenu(forRow: row, at: screenPoint)
+        }
         scroll.documentView = connectionsTable
 
         panel.addSubview(scroll)
@@ -255,10 +257,43 @@ extension MainWindowController {
         }
     }
 
-    func connectionContextMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.addItem(NSMenuItem(title: "关闭此连接", action: #selector(closeSingleConnectionClicked(_:)), keyEquivalent: ""))
-        return menu
+    private func showConnectionContextMenu(forRow row: Int, at screenPoint: NSPoint) {
+        activeContextMenu?.close()
+        activeContextMenu = nil
+
+        guard displayedConnections.indices.contains(row), let window else { return }
+        connectionsTable.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+
+        let closeItem = NSMenuItem(title: "关闭此连接", action: #selector(closeSingleConnectionClicked(_:)), keyEquivalent: "")
+        closeItem.target = self
+        closeItem.attributedTitle = NSAttributedString(
+            string: "关闭此连接",
+            attributes: [.foregroundColor: MD3.error, .font: NSFont.systemFont(ofSize: 13, weight: .medium)]
+        )
+        if let icon = NSImage(systemSymbolName: "xmark.circle", accessibilityDescription: "关闭此连接") {
+            icon.isTemplate = true
+            closeItem.image = icon
+        }
+
+        let items = [closeItem]
+        let controller = MD3DropdownMenuController(
+            screenPoint: screenPoint,
+            parentWindow: window,
+            items: items,
+            minWidth: 148,
+            onSelect: { [weak self] index in
+                guard let self, items.indices.contains(index) else { return }
+                let item = items[index]
+                if let action = item.action {
+                    NSApp.sendAction(action, to: item.target ?? self, from: item)
+                }
+            },
+            onDismiss: { [weak self] in
+                self?.activeContextMenu = nil
+            }
+        )
+        activeContextMenu = controller
+        controller.show()
     }
 
     @objc func connectionFilterChanged() {
@@ -467,7 +502,7 @@ extension MainWindowController {
     }
 
     @objc func closeSingleConnectionClicked(_ sender: Any) {
-        let row = connectionsTable.clickedRow
+        let row = connectionsTable.clickedRow >= 0 ? connectionsTable.clickedRow : connectionsTable.selectedRow
         guard row >= 0 else { return }
         let conns = displayedConnections
         guard conns.indices.contains(row) else { return }

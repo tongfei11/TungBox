@@ -961,13 +961,62 @@ final class MD3DropdownMenuController {
     private let onSelect: (Int) -> Void
     private let onDismiss: () -> Void
 
-    init(
+    convenience init(
         anchor: NSView,
         items: [NSMenuItem],
         selectedIndex: Int,
         font: NSFont,
         alignTrailing: Bool = false,
         minWidth: CGFloat = 0,
+        onSelect: @escaping (Int) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.init(
+            anchor: anchor,
+            screenPoint: nil,
+            parentWindow: anchor.window,
+            items: items,
+            selectedIndex: selectedIndex,
+            font: font,
+            alignTrailing: alignTrailing,
+            minWidth: minWidth,
+            onSelect: onSelect,
+            onDismiss: onDismiss
+        )
+    }
+
+    convenience init(
+        screenPoint: NSPoint,
+        parentWindow: NSWindow,
+        items: [NSMenuItem],
+        font: NSFont = .systemFont(ofSize: 13),
+        minWidth: CGFloat = 148,
+        onSelect: @escaping (Int) -> Void,
+        onDismiss: @escaping () -> Void
+    ) {
+        self.init(
+            anchor: nil,
+            screenPoint: screenPoint,
+            parentWindow: parentWindow,
+            items: items,
+            selectedIndex: -1,
+            font: font,
+            alignTrailing: false,
+            minWidth: minWidth,
+            onSelect: onSelect,
+            onDismiss: onDismiss
+        )
+    }
+
+    private init(
+        anchor: NSView?,
+        screenPoint: NSPoint?,
+        parentWindow: NSWindow?,
+        items: [NSMenuItem],
+        selectedIndex: Int,
+        font: NSFont,
+        alignTrailing: Bool,
+        minWidth: CGFloat,
         onSelect: @escaping (Int) -> Void,
         onDismiss: @escaping () -> Void
     ) {
@@ -995,7 +1044,8 @@ final class MD3DropdownMenuController {
             return max(partial, ceil(w))
         }
         let horizontalExtra: CGFloat = hasAnyIcon ? 74 : 56
-        let cardWidth = max(max(anchor.bounds.width, minWidth), min(maxItemTextWidth + horizontalExtra, 360))
+        let anchorWidth = anchor?.bounds.width ?? 0
+        let cardWidth = max(max(anchorWidth, minWidth), min(maxItemTextWidth + horizontalExtra, 360))
 
         let visibleItemsCount = items.filter { !$0.isSeparatorItem }.count
         let separatorCount = items.count - visibleItemsCount
@@ -1121,26 +1171,46 @@ final class MD3DropdownMenuController {
             card.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -shadowPad)
         ])
 
-        if let window = anchor.window {
-            let anchorInWindow = anchor.convert(anchor.bounds, to: nil)
-            let anchorOnScreen = window.convertToScreen(anchorInWindow)
+        if let window = parentWindow ?? anchor?.window {
             let screenFrame = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            var originX: CGFloat
+            var originY: CGFloat
 
-            var originX = alignTrailing
-                ? (anchorOnScreen.maxX - cardWidth - shadowPad)
-                : (anchorOnScreen.minX - shadowPad)
+            if let anchor {
+                let anchorInWindow = anchor.convert(anchor.bounds, to: nil)
+                let anchorOnScreen = window.convertToScreen(anchorInWindow)
+                originX = alignTrailing
+                    ? (anchorOnScreen.maxX - cardWidth - shadowPad)
+                    : (anchorOnScreen.minX - shadowPad)
+                let gap: CGFloat = 4
+                originY = anchorOnScreen.minY - gap - cardHeight - shadowPad
+                if originY < screenFrame.minY + 4 {
+                    originY = anchorOnScreen.maxY + gap - shadowPad
+                }
+            } else if let point = screenPoint {
+                originX = point.x - shadowPad
+                if originX + cardWidth + shadowPad > screenFrame.maxX - 4 {
+                    originX = point.x - cardWidth - shadowPad
+                }
+                originY = point.y - cardHeight - shadowPad
+                if originY < screenFrame.minY + 4 {
+                    originY = point.y - shadowPad
+                }
+            } else {
+                originX = screenFrame.midX - panelSize.width / 2
+                originY = screenFrame.midY - panelSize.height / 2
+            }
+
             if originX + panelSize.width > screenFrame.maxX - 4 {
                 originX = max(screenFrame.minX + 4, screenFrame.maxX - 4 - panelSize.width)
             }
             if originX < screenFrame.minX + 4 {
                 originX = screenFrame.minX + 4
             }
-
-            let gap: CGFloat = 4
-            var originY = anchorOnScreen.minY - gap - cardHeight - shadowPad
-            if originY < screenFrame.minY + 4 {
-                originY = anchorOnScreen.maxY + gap - shadowPad
+            if originY + panelSize.height > screenFrame.maxY - 4 {
+                originY = max(screenFrame.minY + 4, screenFrame.maxY - 4 - panelSize.height)
             }
+
             panel.setFrameOrigin(NSPoint(x: originX, y: originY))
             window.addChildWindow(panel, ordered: .above)
         }

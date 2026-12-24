@@ -130,7 +130,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
     var subscriptionTable = NSTableView()
     var rulesTable = ControlFriendlyTableView()
-    var connectionsTable = NSTableView()
+    var connectionsTable = ControlFriendlyTableView()
+    var activeContextMenu: MD3DropdownMenuController?
     var nodeGroupsStack = NSStackView()
     var pages: ConsoleTabView?
     var loadedTabIndices = Set<Int>()
@@ -652,7 +653,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
         connectionsTable.dataSource = nil
         connectionsTable.delegate = nil
-        connectionsTable = NSTableView()
+        connectionsTable = ControlFriendlyTableView()
 
         nodeGroupsStack = NSStackView()
         settingsTabView = NSView()

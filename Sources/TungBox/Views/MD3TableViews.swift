@@ -149,16 +149,12 @@ final class MD3ProfileCellView: NSTableCellView {
     }
 }
 
-final class SubscriptionRefreshButton: NSButton {
-    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsetsZero }
-}
-
 final class MD3SubscriptionItemView: NSView, MD3Themeable {
     private let card = NSView()
     let titleLabel = NSTextField(labelWithString: "")
     let updatedAtPill = NSView()
     let updatedAtLabel = NSTextField(labelWithString: "")
-    let menuButton = SubscriptionRefreshButton()
+    let menuButton = MD3Button()
     let switchButton = MD3Button()
     let activeStatusLabel = CenteredPillLabel(labelWithString: "使用中")
 
@@ -255,14 +251,13 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         updatedAtLabel.translatesAutoresizingMaskIntoConstraints = false
         updatedAtPill.addSubview(updatedAtLabel)
 
-        menuButton.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "更多操作")
-        menuButton.toolTip = "更多操作"
-        menuButton.isBordered = false
-        menuButton.bezelStyle = .regularSquare
-        menuButton.imageScaling = .scaleProportionallyDown
+        let menuIconConfig = NSImage.SymbolConfiguration(pointSize: 12.5, weight: .medium)
+        menuButton.title = ""
+        menuButton.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "更多操作")?
+            .withSymbolConfiguration(menuIconConfig)
+        menuButton.hoverTooltip = "更多操作"
+        menuButton.style = .tonal
         menuButton.translatesAutoresizingMaskIntoConstraints = false
-        menuButton.wantsLayer = true
-        menuButton.layer?.cornerRadius = 13
         menuButton.target = self
         menuButton.action = #selector(menuButtonClicked)
 
@@ -654,8 +649,7 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         updatedAtPill.layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
         updatedAtLabel.textColor = MD3.onSurfaceVariant
 
-        menuButton.layer?.backgroundColor = MD3.secondaryContainer.cgColor
-        menuButton.contentTintColor = MD3.onSecondaryContainer
+        menuButton.themeChanged()
 
         trafficBox.layer?.backgroundColor = isDark
             ? MD3.surfaceContainer.cgColor
@@ -924,11 +918,24 @@ final class MD3TableRowView: NSTableRowView {
 /// MD3Checkbox get swallowed by row selection instead, making in-cell checkboxes
 /// feel dead. Allow them explicitly so a click always reaches the checkbox.
 final class ControlFriendlyTableView: NSTableView {
+    var onContextMenu: ((Int, NSPoint) -> Void)?
+
     override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool {
         if responder is MD3Checkbox { return true }
         return super.validateProposedFirstResponder(responder, for: event)
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let onContextMenu, let window else {
+            return super.menu(for: event)
+        }
+        let localPoint = convert(event.locationInWindow, from: nil)
+        let clickedRow = row(at: localPoint)
+        guard clickedRow >= 0 else { return nil }
+        let screenPoint = window.convertPoint(toScreen: event.locationInWindow)
+        onContextMenu(clickedRow, screenPoint)
+        return nil
+    }
 }
 
 /// Reusable connection text; unchanged values do not invalidate AppKit drawing/layout.

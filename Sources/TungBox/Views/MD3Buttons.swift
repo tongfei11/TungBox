@@ -117,6 +117,7 @@ final class MD3Button: NSButton, MD3Themeable {
         case tonal
         case outlined
         case text
+        case textDestructive
         case nav
         case destructive
         case segment
@@ -410,7 +411,7 @@ final class MD3Button: NSButton, MD3Themeable {
                 return (disabledContainer, disabledText, .clear, 0)
             case .outlined:
                 return (.clear, disabledText, disabledContainer, 1.0)
-            case .text, .nav, .segment:
+            case .text, .textDestructive, .nav, .segment:
                 return (.clear, disabledText, .clear, 0)
             }
         }
@@ -430,11 +431,14 @@ final class MD3Button: NSButton, MD3Themeable {
         case .outlined:
             bg = NSColor.clear
             textCol = MD3.primary
-            borderCol = MD3.outline
+            borderCol = MD3.outlineVariant
             borderWidth = 1.0
         case .text:
             bg = NSColor.clear
             textCol = MD3.primary
+        case .textDestructive:
+            bg = NSColor.clear
+            textCol = MD3.error
         case .destructive:
             bg = MD3.errorContainer
             textCol = MD3.onErrorContainer
@@ -470,6 +474,7 @@ final class MD3Button: NSButton, MD3Themeable {
             switch style {
             case .filled, .iconPrimary: return MD3.onPrimary
             case .outlined, .text: return MD3.primary
+            case .textDestructive: return MD3.error
             case .segment: return self.state == .on ? MD3.onPrimary : MD3.onSurface
             case .icon: return MD3.onSurface
             default: return textCol
@@ -519,7 +524,7 @@ final class MD3Button: NSButton, MD3Themeable {
         MD3Motion.animateBackgroundColor(layer, to: colors.bg.cgColor, duration: 0.14)
         let supportsShapeMorph: Bool = {
             switch style {
-            case .filled, .tonal, .outlined, .destructive: return true
+            case .filled, .tonal, .outlined, .destructive, .icon, .iconPrimary, .iconDestructive: return true
             default: return false
             }
         }()
