@@ -922,6 +922,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             releaseTransientRuleDisplayCaches()
         }
         if targetPage == .lan {
+            if lanSharingMode == .gateway {
+                lanSelectedItem = .gateway
+            } else if lanSharingMode == .proxy {
+                lanSelectedItem = .proxy
+            }
             refreshLANNetworkInfo(forceARP: true)
             triggerLANActiveDiscovery()
             refreshLANPage()

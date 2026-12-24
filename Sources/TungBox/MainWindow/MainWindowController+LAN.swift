@@ -421,6 +421,11 @@ extension MainWindowController {
             detailDocument.widthAnchor.constraint(equalTo: detailScroll.contentView.widthAnchor)
         ])
 
+        if lanSharingMode == .gateway {
+            lanSelectedItem = .gateway
+        } else if lanSharingMode == .proxy {
+            lanSelectedItem = .proxy
+        }
         refreshLANNetworkInfo(forceARP: true)
         refreshLANPage()
         return view
