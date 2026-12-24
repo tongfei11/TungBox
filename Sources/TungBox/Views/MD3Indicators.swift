@@ -38,7 +38,7 @@ final class MD3StatusChip: NSView, MD3Themeable {
 
     private func setup() {
         wantsLayer = true
-        layer?.cornerRadius = 12
+        layer?.cornerRadius = 14
         layer?.masksToBounds = true
 
         icon.wantsLayer = true
@@ -58,7 +58,7 @@ final class MD3StatusChip: NSView, MD3Themeable {
         spinnerLayer.isHidden = true
         icon.layer?.addSublayer(spinnerLayer)
 
-        label.font = .systemFont(ofSize: 11.5, weight: .semibold)
+        label.font = .systemFont(ofSize: 12, weight: .semibold)
         label.translatesAutoresizingMaskIntoConstraints = false
         // The chip sizes to its content (an internal stack), so the label is never
         // compressed/truncated — "启动中" / "关闭中" always show in full.
@@ -73,11 +73,11 @@ final class MD3StatusChip: NSView, MD3Themeable {
         addSubview(stack)
 
         NSLayoutConstraint.activate([
-            heightAnchor.constraint(equalToConstant: 24),
+            heightAnchor.constraint(equalToConstant: 28),
             icon.widthAnchor.constraint(equalToConstant: 10),
             icon.heightAnchor.constraint(equalToConstant: 10),
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
 
