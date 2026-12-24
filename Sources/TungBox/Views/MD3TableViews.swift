@@ -362,15 +362,16 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
         card.addSubview(expireRow)
         card.addSubview(errorLabel)
         switchButton.title = "切换"
-        switchButton.style = .outlined
+        switchButton.style = .tonal
+        switchButton.customFontSize = 12.5
         switchButton.target = self
         switchButton.action = #selector(switchClicked)
         switchButton.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(switchButton)
-        activeStatusLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        activeStatusLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
         activeStatusLabel.alignment = .center
         activeStatusLabel.wantsLayer = true
-        activeStatusLabel.layer?.cornerRadius = 14
+        activeStatusLabel.layer?.cornerRadius = 16
         activeStatusLabel.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(activeStatusLabel)
 
@@ -381,9 +382,9 @@ final class MD3SubscriptionItemView: NSView, MD3Themeable {
             card.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             switchButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
-            switchButton.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            switchButton.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
             switchButton.widthAnchor.constraint(equalToConstant: 76),
-            switchButton.heightAnchor.constraint(equalToConstant: 28),
+            switchButton.heightAnchor.constraint(equalToConstant: 32),
 
             activeStatusLabel.leadingAnchor.constraint(equalTo: switchButton.leadingAnchor),
             activeStatusLabel.trailingAnchor.constraint(equalTo: switchButton.trailingAnchor),

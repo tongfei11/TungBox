@@ -517,7 +517,26 @@ final class MD3Button: NSButton, MD3Themeable {
 
         let colors = getColors()
         MD3Motion.animateBackgroundColor(layer, to: colors.bg.cgColor, duration: 0.14)
-        layer.cornerRadius = bounds.height / 2
+        let supportsShapeMorph: Bool = {
+            switch style {
+            case .filled, .tonal, .outlined, .destructive: return true
+            default: return false
+            }
+        }()
+        let targetRadius = (supportsShapeMorph && isPressed)
+            ? min(10, bounds.height * 0.28)
+            : bounds.height / 2
+        if abs(layer.cornerRadius - targetRadius) > 0.5 {
+            let morph = CABasicAnimation(keyPath: "cornerRadius")
+            morph.fromValue = layer.presentation()?.cornerRadius ?? layer.cornerRadius
+            morph.toValue = targetRadius
+            morph.duration = isPressed ? 0.10 : 0.18
+            morph.timingFunction = MD3Motion.emphasizedDecelerate
+            layer.cornerRadius = targetRadius
+            layer.add(morph, forKey: "md3ShapeMorph")
+        } else {
+            layer.cornerRadius = targetRadius
+        }
         layer.borderColor = colors.borderCol.cgColor
         layer.borderWidth = colors.borderWidth
 
