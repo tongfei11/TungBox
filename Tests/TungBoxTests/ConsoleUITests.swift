@@ -283,25 +283,33 @@ final class ConsoleUITests: XCTestCase {
             }
         }
 
-        // Home period segmented control with explicit constraints avoids translatesAutoresizingMaskIntoConstraints conflict.
-        try withOffscreenWindow(size: NSSize(width: 220, height: 48), styleMask: [.borderless]) { window in
-            let host = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 48))
-            window.contentView = host
-            let home = MD3SegmentedControl()
-            home.translatesAutoresizingMaskIntoConstraints = false
-            host.addSubview(home)
-            NSLayoutConstraint.activate([
-                home.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-                home.topAnchor.constraint(equalTo: host.topAnchor),
-                home.widthAnchor.constraint(equalToConstant: 185),
-                home.heightAnchor.constraint(equalToConstant: 24)
-            ])
-            home.items = ["今日", "近 7 天", "近 30 天"]
-            host.layoutSubtreeIfNeeded()
-            let homePill = try XCTUnwrap(home.subviews.compactMap { $0 as? MD3PillView }.first)
-            XCTAssertEqual(homePill.frame.height, 16, accuracy: 0.5)
-            for label in descendants(of: home).compactMap({ $0 as? NSTextField }) {
-                XCTAssertEqual(label.font?.pointSize, 10, "首页维持原来的小号 tab")
+        for (height, fontSize) in [(CGFloat(24), CGFloat(10)), (28, 12)] {
+            try withOffscreenWindow(size: NSSize(width: 220, height: 48), styleMask: [.borderless]) { window in
+                let host = try XCTUnwrap(window.contentView)
+                let home = MD3SegmentedControl()
+                home.translatesAutoresizingMaskIntoConstraints = false
+                host.addSubview(home)
+                NSLayoutConstraint.activate([
+                    home.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+                    home.topAnchor.constraint(equalTo: host.topAnchor),
+                    home.widthAnchor.constraint(equalToConstant: 185),
+                    home.heightAnchor.constraint(equalToConstant: height)
+                ])
+                home.selectionInset = 0
+                if height == 28 { home.customFontSize = fontSize }
+                home.items = height == 24 ? ["今日", "近 7 天", "近 30 天"] : ["直接连接", "全局代理", "规则判定"]
+                let pill = try XCTUnwrap(home.subviews.compactMap { $0 as? MD3PillView }.first)
+                for index in home.items.indices {
+                    home.selectedSegment = index
+                    home.needsLayout = true
+                    host.layoutSubtreeIfNeeded()
+                    let button = try XCTUnwrap(descendants(of: home).compactMap { $0 as? MD3Button }.first { $0.tag == index })
+                    XCTAssertEqual(pill.frame, home.convert(button.bounds, from: button))
+                    XCTAssertEqual(pill.frame.height, height, accuracy: 0.5)
+                }
+                for label in descendants(of: home).compactMap({ $0 as? NSTextField }) {
+                    XCTAssertEqual(label.font?.pointSize, fontSize)
+                }
             }
         }
         XCTAssertLessThan(SettingsPageNavigation.width + 100, ConsoleLayout.defaultContentSize.width - ConsoleLayout.sidebarWidth)

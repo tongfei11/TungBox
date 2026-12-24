@@ -195,6 +195,7 @@ extension MainWindowController {
         let tunCard = homeCard(title: "TUN 模式", iconName: "network.badge.shield.half.filled", views: [tunControlRow])
 
         // Card 3: 出站模式
+        modeControl.selectionInset = 0
         modeControl.customFontSize = 12
         modeControl.items = ["直接连接", "全局代理", "规则判定"]
         modeControl.target = self
@@ -256,6 +257,7 @@ extension MainWindowController {
         )
 
         // Card 5: 流量趋势
+        trafficPeriodControl.selectionInset = 0
         trafficPeriodControl.items = ["今日", "近 7 天", "近 30 天"]
         trafficPeriodControl.target = self
         trafficPeriodControl.action = #selector(trafficPeriodChanged)
