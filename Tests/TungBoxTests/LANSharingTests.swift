@@ -489,6 +489,7 @@ final class LANSharingTests: XCTestCase {
         let inbounds = prepared.config["inbounds"] as? [[String: Any]] ?? []
         let tunInbound = try XCTUnwrap(inbounds.first { ($0["type"] as? String) == "tun" })
         XCTAssertEqual(tunInbound["strict_route"] as? Bool, false)
+        XCTAssertEqual(tunInbound["stack"] as? String, "gvisor")
 
         let dnsInbound = try XCTUnwrap(inbounds.first { ($0["tag"] as? String) == TUNRuntimeConfigBuilder.lanDNSInboundTag })
         XCTAssertEqual(dnsInbound["type"] as? String, "direct")
@@ -514,6 +515,7 @@ final class LANSharingTests: XCTestCase {
         XCTAssertNil(normalInbounds.first { ($0["tag"] as? String) == TUNRuntimeConfigBuilder.lanDNSInboundTag })
         let normalTun = try XCTUnwrap(normalInbounds.first { ($0["type"] as? String) == "tun" })
         XCTAssertEqual(normalTun["strict_route"] as? Bool, true)
+        XCTAssertEqual(normalTun["stack"] as? String, TUNConfig.defaultStack.rawValue)
 
         // Port 53 conflict parser ignores sing-box and outbound queries, catches dnsmasq.
         let lsofClean = """

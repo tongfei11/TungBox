@@ -56,9 +56,15 @@ struct TUNRuntimeConfigBuilder {
         }
         let mode = ProxyModeConfig.readMode(from: config)
         var effectiveSettings = settings
-        if lanGatewayEnabled && effectiveSettings.strictRoute {
-            effectiveSettings.strictRoute = false
-            diagnostics.append("[TUN] 局域网网关模式已自动关闭 strict_route，以允许局域网设备访问本机\n")
+        if lanGatewayEnabled {
+            if effectiveSettings.strictRoute {
+                effectiveSettings.strictRoute = false
+                diagnostics.append("[TUN] 局域网网关模式已自动关闭 strict_route，以允许局域网设备访问本机\n")
+            }
+            if effectiveSettings.stack != .gvisor {
+                effectiveSettings.stack = .gvisor
+                diagnostics.append("[TUN] 局域网网关模式已自动切换为 gvisor 协议栈，以支持转发局域网设备的 TCP 流量\n")
+            }
         }
         config = Self.setTunEnabled(
             true, in: config, settings: effectiveSettings, device: device,
