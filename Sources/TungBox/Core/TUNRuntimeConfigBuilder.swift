@@ -65,6 +65,10 @@ struct TUNRuntimeConfigBuilder {
                 effectiveSettings.stack = .gvisor
                 diagnostics.append("[TUN] 局域网网关模式已自动切换为 gvisor 协议栈，以支持转发局域网设备的 TCP 流量\n")
             }
+            if effectiveSettings.mtu > 1500 {
+                effectiveSettings.mtu = 1500
+                diagnostics.append("[TUN] 局域网网关模式已自动将 MTU 调整为 1500，避免局域网 Wi-Fi 大包分片或卡顿\n")
+            }
         }
         config = Self.setTunEnabled(
             true, in: config, settings: effectiveSettings, device: device,

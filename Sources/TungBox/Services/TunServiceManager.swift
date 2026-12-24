@@ -778,7 +778,7 @@ enum TunServiceManager {
         GATEWAY_PF_TOKEN=\(shellQuote(gatewayPFTokenPath))
         TUN_DNS_ADDR="\(tunDNSIPv4Address)"
         CHILD=""
-        SCRIPT_VERSION="2026-12-tun-recovery-v28"
+        SCRIPT_VERSION="2026-12-tun-recovery-v29"
         REQUEST_MAX_AGE=30
         CLEANING_UP=0
         LOG_MAX_BYTES=1048576
@@ -1042,7 +1042,7 @@ enum TunServiceManager {
               chmod 600 "$GATEWAY_PF_TOKEN" 2>/dev/null || true
             fi
           fi
-          printf 'nat on %s inet from !(%s) to any -> (%s)\n' "$phys" "$phys" "$phys" | /sbin/pfctl -a "$GATEWAY_ANCHOR" -f - >/dev/null 2>&1 || true
+          printf 'nat on %s inet from (%s:network) to !(%s:network) -> (%s)\n' "$phys" "$phys" "$phys" "$phys" | /sbin/pfctl -a "$GATEWAY_ANCHOR" -f - >/dev/null 2>&1 || true
           echo "$(date '+%Y-%m-%d %H:%M:%S') LAN gateway enabled (forwarding=1, pf anchor=$GATEWAY_ANCHOR on $phys)" >> "$LOG"
         }
 
@@ -1299,7 +1299,7 @@ enum TunServiceManager {
             && script.contains("clean_routes")
             && script.contains("wait_for_pid_exit")
             && script.contains("stop_pid")
-            && script.contains("2026-12-tun-recovery-v28")
+            && script.contains("2026-12-tun-recovery-v29")
             && script.contains("apply_lan_gateway")
             && script.contains("teardown_lan_gateway")
             && script.contains(gatewayAnchor)

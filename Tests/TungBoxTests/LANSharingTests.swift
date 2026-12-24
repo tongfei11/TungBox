@@ -490,6 +490,7 @@ final class LANSharingTests: XCTestCase {
         let tunInbound = try XCTUnwrap(inbounds.first { ($0["type"] as? String) == "tun" })
         XCTAssertEqual(tunInbound["strict_route"] as? Bool, false)
         XCTAssertEqual(tunInbound["stack"] as? String, "gvisor")
+        XCTAssertEqual(tunInbound["mtu"] as? Int, 1500)
 
         let dnsInbound = try XCTUnwrap(inbounds.first { ($0["tag"] as? String) == TUNRuntimeConfigBuilder.lanDNSInboundTag })
         XCTAssertEqual(dnsInbound["type"] as? String, "direct")
