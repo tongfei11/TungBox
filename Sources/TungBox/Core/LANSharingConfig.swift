@@ -80,14 +80,16 @@ enum LANSharingConfig {
             return out
         }
 
-        func shellExportCommand(host: String) -> String {
+        func shellExportCommand(host: String, masked: Bool = false) -> String {
             let trimmedUser = authUsername.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedPass = authPassword.trimmingCharacters(in: .whitespacesAndNewlines)
             let authPrefix: String
             if authEnabled, !trimmedUser.isEmpty, !trimmedPass.isEmpty {
                 let encodedUser = trimmedUser.addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? trimmedUser
-                let encodedPass = trimmedPass.addingPercentEncoding(withAllowedCharacters: .urlPasswordAllowed) ?? trimmedPass
-                authPrefix = "\(encodedUser):\(encodedPass)@"
+                let passDisplay = masked
+                    ? "••••••"
+                    : (trimmedPass.addingPercentEncoding(withAllowedCharacters: .urlPasswordAllowed) ?? trimmedPass)
+                authPrefix = "\(encodedUser):\(passDisplay)@"
             } else {
                 authPrefix = ""
             }

@@ -110,6 +110,10 @@ final class LANSharingTests: XCTestCase {
             authed.shellExportCommand(host: "192.168.1.10"),
             "export https_proxy=http://user:a%20b@192.168.1.10:7892 http_proxy=http://user:a%20b@192.168.1.10:7892 all_proxy=socks5://user:a%20b@192.168.1.10:7892"
         )
+        XCTAssertEqual(
+            authed.shellExportCommand(host: "192.168.1.10", masked: true),
+            "export https_proxy=http://user:••••••@192.168.1.10:7892 http_proxy=http://user:••••••@192.168.1.10:7892 all_proxy=socks5://user:••••••@192.168.1.10:7892"
+        )
     }
 
     // MARK: - ARP Parsing & Device Tracking
@@ -423,10 +427,12 @@ final class LANSharingTests: XCTestCase {
         """
         let headers = LANSSDPDiscovery.parseSSDPHeaders(ssdpResponse)
         XCTAssertEqual(headers["location"], "http://192.168.22.90:8060/description.xml")
-        XCTAssertTrue(LANSSDPDiscovery.isAllowedPrivateLocationURL(URL(string: "http://192.168.22.90:8060/desc.xml")!))
-        XCTAssertTrue(LANSSDPDiscovery.isAllowedPrivateLocationURL(URL(string: "http://10.0.0.5:49152/desc.xml")!))
-        XCTAssertFalse(LANSSDPDiscovery.isAllowedPrivateLocationURL(URL(string: "http://1.1.1.1/desc.xml")!))
-        XCTAssertFalse(LANSSDPDiscovery.isAllowedPrivateLocationURL(URL(string: "file:///etc/passwd")!))
+        XCTAssertTrue(LANSSDPDiscovery.isAllowedLocationURL(URL(string: "http://192.168.22.90:8060/desc.xml")!, expectedHost: "192.168.22.90"))
+        XCTAssertTrue(LANSSDPDiscovery.isAllowedLocationURL(URL(string: "http://10.0.0.5:49152/desc.xml")!, expectedHost: "10.0.0.5"))
+        // Reject cross-host private IP (SSRF against another LAN device)
+        XCTAssertFalse(LANSSDPDiscovery.isAllowedLocationURL(URL(string: "http://192.168.22.1:80/admin")!, expectedHost: "192.168.22.90"))
+        XCTAssertFalse(LANSSDPDiscovery.isAllowedLocationURL(URL(string: "http://1.1.1.1/desc.xml")!, expectedHost: "1.1.1.1"))
+        XCTAssertFalse(LANSSDPDiscovery.isAllowedLocationURL(URL(string: "file:///etc/passwd")!, expectedHost: "192.168.22.90"))
 
         // 3. UPnP XML parsing.
         let ps5XML = """
@@ -454,6 +460,71 @@ final class LANSharingTests: XCTestCase {
         let snap = tracker.snapshot(forIP: "192.168.22.121", now: t0)
         XCTAssertEqual(snap?.displayName, "Thomas的iPhone")
         XCTAssertEqual(snap?.icon, .iphone)
+    }
+
+    func testDiscoveryCacheExpiresAfterTTLAndInvalidatesOnHardwareMACChange() {
+        let tracker = LANDeviceTracker(discoveryCacheTTL: 60)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let localIPs: Set<String> = ["127.0.0.1", "192.168.22.21"]
+        let oldIdentity = LANDeviceIdentity(name: "旧设备-iPhone", icon: .iphone, confidence: 110)
+
+        // 1. Hardware MAC change on the same IP invalidates cached discovery & old detected identity.
+        _ = tracker.recordDiscoveredIdentity(ip: "192.168.22.50", identity: oldIdentity, now: t0)
+        tracker.update(
+            connectionsByPort: [
+                TungBoxConfig.userClashAPIPort: [
+                    ConnectionInfo(id: "c1", network: "tcp", status: "成功", source: "192.168.22.50:50001", destination: "gateway.icloud.com:443", rule: "MATCH", outbound: "proxy", upload: 100, download: 200, inboundTag: "lan-mixed-in")
+                ]
+            ],
+            localIPs: localIPs,
+            arpTable: ["192.168.22.50": "00:1a:2b:3c:4d:5e"],
+            now: t0
+        )
+        XCTAssertEqual(tracker.snapshot(forIP: "192.168.22.50", now: t0)?.displayName, "旧设备-iPhone")
+
+        // Same IP reassigned via DHCP to a new device with a different non-randomized hardware MAC.
+        tracker.update(
+            connectionsByPort: [
+                TungBoxConfig.userClashAPIPort: [
+                    ConnectionInfo(id: "c2", network: "tcp", status: "成功", source: "192.168.22.50:50002", destination: "api.miui.com:443", rule: "DIRECT", outbound: "direct", upload: 100, download: 200, inboundTag: "lan-mixed-in")
+                ]
+            ],
+            localIPs: localIPs,
+            arpTable: ["192.168.22.50": "00:99:88:77:66:55"],
+            now: t0.addingTimeInterval(5)
+        )
+        let reassigned = tracker.snapshot(forIP: "192.168.22.50", now: t0.addingTimeInterval(5))
+        XCTAssertEqual(reassigned?.displayName, "小米手机")
+        XCTAssertEqual(reassigned?.icon, .iphone)
+
+        // 2. TTL expiration prevents stale cached identity from being applied to a newly connecting IP.
+        _ = tracker.recordDiscoveredIdentity(ip: "192.168.22.60", identity: oldIdentity, now: t0)
+        tracker.update(
+            connectionsByPort: [
+                TungBoxConfig.userClashAPIPort: [
+                    ConnectionInfo(id: "c3", network: "tcp", status: "成功", source: "192.168.22.60:50003", destination: "api.miui.com:443", rule: "DIRECT", outbound: "direct", upload: 100, download: 200, inboundTag: "lan-mixed-in")
+                ]
+            ],
+            localIPs: localIPs,
+            arpTable: ["192.168.22.60": "00:11:22:33:44:55"],
+            now: t0.addingTimeInterval(120)
+        )
+        XCTAssertEqual(tracker.snapshot(forIP: "192.168.22.60", now: t0.addingTimeInterval(120))?.displayName, "小米手机")
+
+        // 3. resetTransientState clears discovery cache.
+        _ = tracker.recordDiscoveredIdentity(ip: "192.168.22.70", identity: oldIdentity, now: t0)
+        tracker.resetTransientState()
+        tracker.update(
+            connectionsByPort: [
+                TungBoxConfig.userClashAPIPort: [
+                    ConnectionInfo(id: "c4", network: "tcp", status: "成功", source: "192.168.22.70:50004", destination: "api.miui.com:443", rule: "DIRECT", outbound: "direct", upload: 100, download: 200, inboundTag: "lan-mixed-in")
+                ]
+            ],
+            localIPs: localIPs,
+            arpTable: ["192.168.22.70": "00:aa:bb:cc:dd:ee"],
+            now: t0.addingTimeInterval(1)
+        )
+        XCTAssertEqual(tracker.snapshot(forIP: "192.168.22.70", now: t0.addingTimeInterval(1))?.displayName, "小米手机")
     }
 
     func testLANGatewayTUNConfigInjectsDNSInboundDisablesStrictRouteAndDetectsPort53Conflict() throws {

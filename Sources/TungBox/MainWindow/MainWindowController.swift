@@ -220,12 +220,14 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     weak var lanPortField: MD3TextField?
     weak var lanAuthCheckbox: MD3Checkbox?
     weak var lanAuthUsernameField: MD3TextField?
-    weak var lanAuthPasswordField: MD3TextField?
+    weak var lanAuthPasswordField: NSTextField?
     weak var lanIPPopup: MD3PopUpButton?
     weak var lanProxyAddressLabel: NSTextField?
     weak var lanShellCommandLabel: NSTextField?
     weak var lanPasswordVisibilityButton: MD3Button?
+    weak var lanGeneratePasswordButton: MD3Button?
     var isLANPasswordVisible = false
+    var lanDraftPassword: String?
     var isProxyServiceTransitioning: Bool { runtimeCoordinator.state.isTransitioning }
     /// Per-feature transition direction — drives the "启动中 / 关闭中" status chip and
     /// the loading spinner next to each switch while a runtime change is in flight.
@@ -621,6 +623,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         lanProxyAddressLabel = nil
         lanShellCommandLabel = nil
         lanPasswordVisibilityButton = nil
+        lanGeneratePasswordButton = nil
+        isLANPasswordVisible = false
+        lanDraftPassword = nil
         nodeTileActions.removeAll()
         groupTestActions.removeAll()
         customGroupButtonActions.removeAll()
@@ -938,6 +943,10 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             if isProxyRuntimeRunning() {
                 refreshConnections(showErrors: false)
             }
+        } else {
+            isLANPasswordVisible = false
+            lanDraftPassword = nil
+            lanBonjourDiscovery?.stop()
         }
         if targetPage == .settings {
             checkSingBoxInstall(showAlert: false)

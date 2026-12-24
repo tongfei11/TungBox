@@ -117,6 +117,90 @@ private final class LANRowDividerView: NSView, MD3Themeable {
 }
 
 @MainActor
+private final class LANSecurePasswordFieldCell: NSSecureTextFieldCell {
+    var textInsets = NSEdgeInsets(top: 7, left: 12, bottom: 7, right: 12)
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        var newRect = super.drawingRect(forBounds: rect)
+        newRect.origin.x += textInsets.left
+        newRect.origin.y += textInsets.top
+        newRect.size.width -= (textInsets.left + textInsets.right)
+        newRect.size.height -= (textInsets.top + textInsets.bottom)
+        return newRect
+    }
+
+    override func select(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate anObject: Any?, start selStart: Int, length selLength: Int) {
+        super.select(withFrame: drawingRect(forBounds: rect), in: controlView, editor: textObj, delegate: anObject, start: selStart, length: selLength)
+    }
+
+    override func edit(withFrame rect: NSRect, in controlView: NSView, editor textObj: NSText, delegate anObject: Any?, event: NSEvent?) {
+        super.edit(withFrame: drawingRect(forBounds: rect), in: controlView, editor: textObj, delegate: anObject, event: event)
+    }
+}
+
+@MainActor
+private final class LANSecurePasswordField: NSSecureTextField, MD3Themeable {
+    override class var cellClass: AnyClass? {
+        get { LANSecurePasswordFieldCell.self }
+        set {}
+    }
+
+    convenience init(string: String) {
+        self.init(frame: .zero)
+        self.stringValue = string
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        setup()
+    }
+
+    private func setup() {
+        wantsLayer = true
+        focusRingType = .none
+        isBezeled = false
+        drawsBackground = false
+        font = .systemFont(ofSize: 13)
+        NotificationCenter.default.addObserver(self, selector: #selector(focusChanged), name: NSControl.textDidBeginEditingNotification, object: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(focusChanged), name: NSControl.textDidEndEditingNotification, object: self)
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func focusChanged() {
+        needsDisplay = true
+    }
+
+    private var isFocused: Bool {
+        if let window, let editor = currentEditor(), window.firstResponder === editor {
+            return true
+        }
+        return false
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        super.updateLayer()
+        layer?.cornerRadius = 10
+        layer?.borderWidth = isFocused ? 1.5 : 0
+        layer?.borderColor = (isFocused ? MD3.primary : NSColor.clear).cgColor
+        layer?.backgroundColor = (isEnabled ? MD3.surfaceContainerHigh : MD3.surfaceContainerHigh.withAlphaComponent(0.5)).cgColor
+        textColor = isEnabled ? MD3.onSurface : MD3.onSurfaceVariant.withAlphaComponent(0.5)
+    }
+
+    func themeChanged() {
+        needsDisplay = true
+    }
+}
+
+@MainActor
 private final class LANCodeSurfaceView: NSView, MD3Themeable {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -569,15 +653,18 @@ extension MainWindowController {
             refreshLANNetworkInfo(forceARP: true)
         }
         probeLANHostnamesIfNeeded()
-        if !lanDeviceTracker.snapshots().online.isEmpty {
+        if isConsoleWindowVisible && isLANPageSelected(), !lanDeviceTracker.snapshots().online.isEmpty {
             triggerLANActiveDiscovery()
         }
         refreshLANPageIfVisible()
     }
 
     func triggerLANActiveDiscovery(force: Bool = false) {
+        if !force {
+            guard isConsoleWindowVisible, isLANPageSelected() else { return }
+        }
         let now = ProcessInfo.processInfo.systemUptime
-        if !force, now - lastLANActiveDiscoveryTime < 45 { return }
+        if !force, now - lastLANActiveDiscoveryTime < 120 { return }
         lastLANActiveDiscoveryTime = now
 
         if lanBonjourDiscovery == nil {
@@ -1101,7 +1188,7 @@ extension MainWindowController {
             trailing: addressTrailing
         )
 
-        let cmdText = settings.shellExportCommand(host: activeIP)
+        let cmdText = settings.shellExportCommand(host: activeIP, masked: true)
         let cmdLabel = LANThemedLabel(cmdText, size: 11.5, tone: .secondary, monospaced: true)
         cmdLabel.isSelectable = true
         cmdLabel.lineBreakMode = .byCharWrapping
@@ -1201,13 +1288,34 @@ extension MainWindowController {
             trailing: userField
         )
 
-        let passField = MD3TextField(string: settings.authPassword)
-        passField.placeholderString = "留空则无法开启认证"
-        passField.isEnabled = settings.authEnabled
+        let passwordValue = lanDraftPassword ?? settings.authPassword
+        let passFieldWidth = fieldWidth - (ConsoleControlLayout.actionHeight + 8) * 2
+        let passField: NSTextField
+        if isLANPasswordVisible {
+            let plainField = MD3TextField(string: passwordValue)
+            plainField.placeholderString = "留空则无法开启认证"
+            plainField.isEnabled = settings.authEnabled
+            passField = plainField
+        } else {
+            let secureField = LANSecurePasswordField(string: passwordValue)
+            secureField.placeholderString = "留空则无法开启认证"
+            secureField.isEnabled = settings.authEnabled
+            passField = secureField
+        }
         passField.translatesAutoresizingMaskIntoConstraints = false
         passField.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
-        passField.widthAnchor.constraint(equalToConstant: fieldWidth - ConsoleControlLayout.actionHeight - 8).isActive = true
+        passField.widthAnchor.constraint(equalToConstant: max(120, passFieldWidth)).isActive = true
         self.lanAuthPasswordField = passField
+
+        let togglePassVisBtn = MD3Button.makeIconButton(
+            symbol: isLANPasswordVisible ? "eye.slash" : "eye",
+            tooltip: isLANPasswordVisible ? "隐藏密码" : "显示密码",
+            style: .icon,
+            target: self,
+            action: #selector(toggleLANPasswordVisibilityClicked)
+        )
+        togglePassVisBtn.isEnabled = settings.authEnabled
+        self.lanPasswordVisibilityButton = togglePassVisBtn
 
         let genPassBtn = MD3Button.makeIconButton(
             symbol: "die.face.5",
@@ -1217,9 +1325,9 @@ extension MainWindowController {
             action: #selector(generateLANPasswordClicked)
         )
         genPassBtn.isEnabled = settings.authEnabled
-        self.lanPasswordVisibilityButton = genPassBtn
+        self.lanGeneratePasswordButton = genPassBtn
 
-        let passTrailing = NSStackView(views: [passField, genPassBtn])
+        let passTrailing = NSStackView(views: [passField, togglePassVisBtn, genPassBtn])
         passTrailing.orientation = .horizontal
         passTrailing.alignment = .centerY
         passTrailing.spacing = 8
@@ -1782,10 +1890,19 @@ extension MainWindowController {
         lanAuthUsernameField?.isEnabled = enabled
         lanAuthPasswordField?.isEnabled = enabled
         lanPasswordVisibilityButton?.isEnabled = enabled
+        lanGeneratePasswordButton?.isEnabled = enabled
+    }
+
+    @objc func toggleLANPasswordVisibilityClicked() {
+        lanDraftPassword = lanAuthPasswordField?.stringValue
+        isLANPasswordVisible.toggle()
+        refreshLANPage(forceRebuildDetail: true)
     }
 
     @objc func generateLANPasswordClicked() {
-        lanAuthPasswordField?.stringValue = LANSharingConfig.generateRandomPassword()
+        let generated = LANSharingConfig.generateRandomPassword()
+        lanDraftPassword = generated
+        lanAuthPasswordField?.stringValue = generated
     }
 
     @objc func saveLANProxySettingsClicked() {
@@ -1818,6 +1935,8 @@ extension MainWindowController {
         LANSharingConfig.proxyPort = port
         LANSharingConfig.authEnabled = authEnabled
         LANSharingConfig.authUsername = username.isEmpty ? LANSharingConfig.defaultAuthUsername : username
+        lanDraftPassword = nil
+        isLANPasswordVisible = false
 
         refreshLANPage(forceRebuildDetail: true)
         if isLANProxyEnabled {

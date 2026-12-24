@@ -6,6 +6,7 @@ import Foundation
 enum LANSSDPDiscovery {
     private static let multicastGroup = "239.255.255.250"
     private static let multicastPort: UInt16 = 1900
+    static let maxDescriptionBytes = 65_536
 
     /// Performs a bounded SSDP multicast scan and fetches private-LAN UPnP descriptions.
     /// Must be called off the main thread.
@@ -15,7 +16,7 @@ enum LANSSDPDiscovery {
 
         var identities: [String: LANDeviceIdentity] = [:]
         for (ip, locationURL) in locationsByIP {
-            guard isAllowedPrivateLocationURL(locationURL),
+            guard isAllowedLocationURL(locationURL, expectedHost: ip),
                   let xml = fetchDescriptionXML(from: locationURL),
                   let identity = parseUPnPDeviceXML(xml) else { continue }
             identities[ip] = identity
@@ -92,30 +93,26 @@ enum LANSSDPDiscovery {
         return ip.isEmpty ? nil : ip
     }
 
+    /// Streams the UPnP XML description with strict redirect blocking and incremental
+    /// byte-limit enforcement so oversized or redirected responses are aborted immediately.
     private static func fetchDescriptionXML(from url: URL) -> String? {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 1.5
         config.timeoutIntervalForResource = 2.0
         config.connectionProxyDictionary = [:]
-        let session = URLSession(configuration: config)
+        config.urlCache = nil
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+
+        let delegate = BoundedNoRedirectDelegate(maxBytes: maxDescriptionBytes)
+        let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
 
-        let semaphore = DispatchSemaphore(value: 0)
-        let resultBox = LockedValue<String?>(nil)
-
-        let task = session.dataTask(with: url) { data, response, _ in
-            defer { semaphore.signal() }
-            guard let http = response as? HTTPURLResponse,
-                  (200..<300).contains(http.statusCode),
-                  let data,
-                  !data.isEmpty,
-                  data.count <= 65_536,
-                  let text = String(data: data, encoding: .utf8) else { return }
-            resultBox.set(text)
-        }
+        var request = URLRequest(url: url, timeoutInterval: 1.5)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let task = session.dataTask(with: request)
         task.resume()
-        _ = semaphore.wait(timeout: .now() + 2.2)
-        return resultBox.get()
+        return delegate.waitForUTF8(timeout: 2.2)
     }
 
     // MARK: - Pure Parsing & Safety Helpers
@@ -133,9 +130,12 @@ enum LANSSDPDiscovery {
         return headers
     }
 
-    static func isAllowedPrivateLocationURL(_ url: URL) -> Bool {
+    /// Validates that `url` uses `http`/`https`, points to a private IPv4 address,
+    /// and strictly matches the UDP SSDP responder's IP address (`expectedHost`).
+    static func isAllowedLocationURL(_ url: URL, expectedHost: String) -> Bool {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let host = url.host, !host.isEmpty else { return false }
+        guard host == expectedHost else { return false }
         let parts = host.split(separator: ".").compactMap { Int($0) }
         guard parts.count == 4, parts.allSatisfy({ (0...255).contains($0) }) else { return false }
         let a = parts[0], b = parts[1]
@@ -170,5 +170,80 @@ enum LANSSDPDiscovery {
         let value = String(xml[startRange.upperBound..<endRange.lowerBound])
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
+    }
+}
+
+private final class BoundedNoRedirectDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let maxBytes: Int
+    private let lock = NSLock()
+    private var buffer = Data()
+    private var failed = false
+    private let semaphore = DispatchSemaphore(value: 0)
+
+    init(maxBytes: Int) {
+        self.maxBytes = maxBytes
+    }
+
+    func waitForUTF8(timeout: TimeInterval) -> String? {
+        guard semaphore.wait(timeout: .now() + timeout) == .success else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard !failed, !buffer.isEmpty, buffer.count <= maxBytes else { return nil }
+        return String(data: buffer, encoding: .utf8)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        // Strictly reject redirects so private-IP / same-host checks cannot be bypassed via 302.
+        lock.lock()
+        failed = true
+        lock.unlock()
+        completionHandler(nil)
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              response.expectedContentLength <= Int64(maxBytes) else {
+            lock.lock()
+            failed = true
+            lock.unlock()
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        let exceeded = failed || (buffer.count + data.count > maxBytes)
+        if exceeded {
+            failed = true
+            buffer.removeAll(keepingCapacity: false)
+            lock.unlock()
+            dataTask.cancel()
+            return
+        }
+        buffer.append(data)
+        lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if error != nil {
+            lock.lock()
+            failed = true
+            lock.unlock()
+        }
+        semaphore.signal()
     }
 }

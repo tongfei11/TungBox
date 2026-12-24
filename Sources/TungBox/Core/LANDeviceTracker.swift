@@ -91,9 +91,15 @@ struct LANDeviceSnapshot: Equatable, Sendable {
 /// Aggregates non-local LAN client connections into online and offline device views.
 final class LANDeviceTracker {
     static let defaultOnlineGraceInterval: TimeInterval = 20
+    static let defaultDiscoveryCacheTTL: TimeInterval = 600
+
+    private struct CachedDiscovery {
+        let identity: LANDeviceIdentity
+        let observedAt: Date
+    }
 
     private var recordsByIP: [String: LANDeviceRecord] = [:]
-    private var discoveredIdentitiesByIP: [String: LANDeviceIdentity] = [:]
+    private var discoveredIdentitiesByIP: [String: CachedDiscovery] = [:]
     private var activeConnectionsByIP: [String: Int] = [:]
     private var uploadSpeedByIP: [String: Int] = [:]
     private var downloadSpeedByIP: [String: Int] = [:]
@@ -101,9 +107,15 @@ final class LANDeviceTracker {
     private var forcedOfflineCutoff: [LANDeviceAccessType: Date] = [:]
     private var lastSampleAt: Date?
     private let onlineGraceInterval: TimeInterval
+    private let discoveryCacheTTL: TimeInterval
 
-    init(records: [LANDeviceRecord] = [], onlineGraceInterval: TimeInterval = defaultOnlineGraceInterval) {
+    init(
+        records: [LANDeviceRecord] = [],
+        onlineGraceInterval: TimeInterval = defaultOnlineGraceInterval,
+        discoveryCacheTTL: TimeInterval = defaultDiscoveryCacheTTL
+    ) {
         self.onlineGraceInterval = onlineGraceInterval
+        self.discoveryCacheTTL = discoveryCacheTTL
         for record in records {
             recordsByIP[record.ip] = record
         }
@@ -183,11 +195,16 @@ final class LANDeviceTracker {
 
             let resolvedMAC = arpTable[ip]
             let access = accessTypeByIP[ip] ?? .proxy
+            let existingMAC = recordsByIP[ip]?.mac
+            let macChangedToDifferentHardware = Self.isHardwareMACChange(from: existingMAC, to: resolvedMAC)
+            if macChangedToDifferentHardware {
+                discoveredIdentitiesByIP.removeValue(forKey: ip)
+            }
             let passiveInferred = LANDeviceIdentifier.identify(
                 domains: destinationsByIP[ip] ?? [],
-                mac: resolvedMAC ?? recordsByIP[ip]?.mac
+                mac: resolvedMAC ?? existingMAC
             )
-            let cachedDiscovered = discoveredIdentitiesByIP[ip]
+            let cachedDiscovered = validDiscoveredIdentity(forIP: ip, now: now)
             let inferred: LANDeviceIdentity?
             if let cachedDiscovered, let passiveInferred {
                 inferred = cachedDiscovered.confidence >= passiveInferred.confidence ? cachedDiscovered : passiveInferred
@@ -196,6 +213,10 @@ final class LANDeviceTracker {
             }
 
             if var existing = recordsByIP[ip] {
+                if macChangedToDifferentHardware {
+                    clearDetectedIdentity(in: &existing)
+                    mutated = true
+                }
                 if let resolvedMAC, existing.mac != resolvedMAC {
                     existing.mac = resolvedMAC
                     mutated = true
@@ -251,6 +272,10 @@ final class LANDeviceTracker {
         var changed = false
         for (ip, mac) in arpTable {
             guard var record = recordsByIP[ip], record.mac != mac else { continue }
+            if Self.isHardwareMACChange(from: record.mac, to: mac) {
+                discoveredIdentitiesByIP.removeValue(forKey: ip)
+                clearDetectedIdentity(in: &record)
+            }
             record.mac = mac
             if let fromMAC = LANDeviceIdentifier.identifyFromMAC(mac) {
                 _ = applyDetectedIdentity(fromMAC, to: &record)
@@ -263,11 +288,12 @@ final class LANDeviceTracker {
     }
 
     @discardableResult
-    func recordDiscoveredIdentity(ip: String, identity: LANDeviceIdentity) -> Bool {
-        if let existingCached = discoveredIdentitiesByIP[ip], existingCached.confidence > identity.confidence {
-            // Keep higher-confidence cached identity.
+    func recordDiscoveredIdentity(ip: String, identity: LANDeviceIdentity, now: Date = Date()) -> Bool {
+        if let existingCached = validDiscoveredIdentity(forIP: ip, now: now),
+           existingCached.confidence > identity.confidence {
+            // Keep higher-confidence non-expired cached identity.
         } else {
-            discoveredIdentitiesByIP[ip] = identity
+            discoveredIdentitiesByIP[ip] = CachedDiscovery(identity: identity, observedAt: now)
         }
         guard var record = recordsByIP[ip] else { return false }
         var changed = applyDetectedIdentity(identity, to: &record)
@@ -278,6 +304,30 @@ final class LANDeviceTracker {
             changed = true
         }
         return changed
+    }
+
+    private func validDiscoveredIdentity(forIP ip: String, now: Date) -> LANDeviceIdentity? {
+        guard let cached = discoveredIdentitiesByIP[ip] else { return nil }
+        if now.timeIntervalSince(cached.observedAt) > discoveryCacheTTL {
+            discoveredIdentitiesByIP.removeValue(forKey: ip)
+            return nil
+        }
+        return cached.identity
+    }
+
+    private func clearDetectedIdentity(in record: inout LANDeviceRecord) {
+        record.detectedName = nil
+        record.detectedIcon = nil
+        record.detectedConfidence = nil
+        if record.hasCustomIcon != true {
+            record.icon = .other
+        }
+    }
+
+    private static func isHardwareMACChange(from oldMAC: String?, to newMAC: String?) -> Bool {
+        guard let oldMAC, let newMAC, !oldMAC.isEmpty, !newMAC.isEmpty else { return false }
+        guard oldMAC.caseInsensitiveCompare(newMAC) != .orderedSame else { return false }
+        return !LANDeviceIdentifier.isRandomizedMAC(oldMAC) && !LANDeviceIdentifier.isRandomizedMAC(newMAC)
     }
 
     /// Merges stale offline records that match the same physical device (by non-randomized MAC
@@ -344,9 +394,9 @@ final class LANDeviceTracker {
     }
 
     @discardableResult
-    func updateResolvedHostname(ip: String, hostname: String) -> Bool {
+    func updateResolvedHostname(ip: String, hostname: String, now: Date = Date()) -> Bool {
         guard let identity = LANDeviceIdentifier.identifyFromHostname(hostname) else { return false }
-        return recordDiscoveredIdentity(ip: ip, identity: identity)
+        return recordDiscoveredIdentity(ip: ip, identity: identity, now: now)
     }
 
     private func applyDetectedIdentity(_ identity: LANDeviceIdentity, to record: inout LANDeviceRecord) -> Bool {
@@ -393,6 +443,7 @@ final class LANDeviceTracker {
         uploadSpeedByIP.removeAll()
         downloadSpeedByIP.removeAll()
         previousConnBytes.removeAll()
+        discoveredIdentitiesByIP.removeAll()
         lastSampleAt = nil
     }
 
