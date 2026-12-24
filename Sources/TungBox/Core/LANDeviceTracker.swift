@@ -106,6 +106,7 @@ final class LANDeviceTracker {
         for record in records {
             recordsByIP[record.ip] = record
         }
+        deduplicateOfflineDuplicates()
     }
 
     var allRecords: [LANDeviceRecord] {
@@ -236,6 +237,9 @@ final class LANDeviceTracker {
                 recordsByIP[ip] = record
                 mutated = true
             }
+            if mergeDuplicateOfflineRecords(into: ip) {
+                mutated = true
+            }
         }
 
         return mutated
@@ -251,6 +255,7 @@ final class LANDeviceTracker {
                 _ = applyDetectedIdentity(fromMAC, to: &record)
             }
             recordsByIP[ip] = record
+            _ = mergeDuplicateOfflineRecords(into: ip)
             changed = true
         }
         return changed
@@ -264,11 +269,77 @@ final class LANDeviceTracker {
             discoveredIdentitiesByIP[ip] = identity
         }
         guard var record = recordsByIP[ip] else { return false }
-        let changed = applyDetectedIdentity(identity, to: &record)
+        var changed = applyDetectedIdentity(identity, to: &record)
         if changed {
             recordsByIP[ip] = record
         }
+        if mergeDuplicateOfflineRecords(into: ip) {
+            changed = true
+        }
         return changed
+    }
+
+    /// Merges stale offline records that match the same physical device (by non-randomized MAC
+    /// or unique hostname with confidence >= 100) into `targetIP`, preserving custom metadata and traffic.
+    @discardableResult
+    private func mergeDuplicateOfflineRecords(into targetIP: String) -> Bool {
+        guard var target = recordsByIP[targetIP] else { return false }
+        let duplicateIPs = recordsByIP.values.compactMap { candidate -> String? in
+            guard candidate.ip != targetIP else { return nil }
+            // Never merge another currently-active IP.
+            guard (activeConnectionsByIP[candidate.ip] ?? 0) == 0 else { return nil }
+            return Self.representsSameDevice(target, candidate) ? candidate.ip : nil
+        }
+        guard !duplicateIPs.isEmpty else { return false }
+
+        for oldIP in duplicateIPs {
+            guard let old = recordsByIP.removeValue(forKey: oldIP) else { continue }
+            if (target.customName?.isEmpty ?? true), let oldCustom = old.customName, !oldCustom.isEmpty {
+                target.customName = oldCustom
+            }
+            if target.hasCustomIcon != true, old.hasCustomIcon == true {
+                target.icon = old.icon
+                target.hasCustomIcon = true
+            }
+            if target.mac == nil, let oldMAC = old.mac {
+                target.mac = oldMAC
+            }
+            target.totalUpload = SaturatingArithmetic.add(target.totalUpload, old.totalUpload)
+            target.totalDownload = SaturatingArithmetic.add(target.totalDownload, old.totalDownload)
+            if old.lastSeenAt > target.lastSeenAt {
+                target.lastSeenAt = old.lastSeenAt
+            }
+        }
+        recordsByIP[targetIP] = target
+        return true
+    }
+
+    private func deduplicateOfflineDuplicates() {
+        let orderedIPs = recordsByIP.values
+            .sorted { $0.lastSeenAt > $1.lastSeenAt }
+            .map(\.ip)
+        for ip in orderedIPs where recordsByIP[ip] != nil {
+            _ = mergeDuplicateOfflineRecords(into: ip)
+        }
+    }
+
+    private static func representsSameDevice(_ lhs: LANDeviceRecord, _ rhs: LANDeviceRecord) -> Bool {
+        // 1. Same non-randomized hardware MAC address.
+        if let lmac = lhs.mac, let rmac = rhs.mac,
+           !lmac.isEmpty, lmac.caseInsensitiveCompare(rmac) == .orderedSame,
+           !LANDeviceIdentifier.isRandomizedMAC(lmac) {
+            return true
+        }
+        // 2. Same unique hostname (Bonjour / SSDP / NetBIOS / reverse DNS, confidence >= 100).
+        // Generic domain fingerprints (e.g. "iPhone", "vivo 手机", confidence < 100) are excluded
+        // so two distinct phones of the same brand remain separate.
+        if (lhs.detectedConfidence ?? 0) >= 100, (rhs.detectedConfidence ?? 0) >= 100,
+           let lname = lhs.detectedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let rname = rhs.detectedName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !lname.isEmpty, lname.caseInsensitiveCompare(rname) == .orderedSame {
+            return true
+        }
+        return false
     }
 
     @discardableResult

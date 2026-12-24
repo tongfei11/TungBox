@@ -542,6 +542,67 @@ final class LANSharingTests: XCTestCase {
         }
     }
 
+    func testSameDeviceChangingIPMergesByHostnameOrHardwareMACWithoutMergingSameBrandPhones() {
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+        let oldLaptop = LANDeviceRecord(
+            ip: "192.168.22.13",
+            mac: "00:e0:4c:36:02:10",
+            customName: "我的工作本",
+            detectedName: "LAPTOP-AVTGO2V6",
+            detectedIcon: .laptop,
+            detectedConfidence: 100,
+            hasCustomIcon: true,
+            icon: .laptop,
+            lastSeenAt: t0,
+            lastAccessType: .proxy,
+            totalUpload: 1_000,
+            totalDownload: 5_000
+        )
+        let oldPhone = LANDeviceRecord(
+            ip: "192.168.22.18",
+            mac: "36:82:0f:9a:cd:c0",
+            customName: nil,
+            detectedName: "vivo 手机",
+            detectedIcon: .iphone,
+            detectedConfidence: 85,
+            hasCustomIcon: false,
+            icon: .iphone,
+            lastSeenAt: t0,
+            lastAccessType: .proxy,
+            totalUpload: 100,
+            totalDownload: 200
+        )
+
+        let tracker = LANDeviceTracker(records: [oldLaptop, oldPhone], onlineGraceInterval: 10)
+        let t1 = t0.addingTimeInterval(600)
+
+        // Same laptop reconnects on a new IP (192.168.22.68) and resolves the same NetBIOS hostname.
+        tracker.update(
+            connectionsByPort: [
+                TungBoxConfig.userClashAPIPort: [
+                    ConnectionInfo(id: "c1", network: "tcp", status: "成功", source: "192.168.22.68:51000", destination: "example.com:443", rule: "MATCH", outbound: "proxy", upload: 400, download: 1_000, inboundTag: "lan-mixed-in"),
+                    ConnectionInfo(id: "c2", network: "tcp", status: "成功", source: "192.168.22.99:52000", destination: "api.vivo.com.cn:443", rule: "DIRECT", outbound: "direct", upload: 50, download: 80, inboundTag: "lan-mixed-in")
+                ]
+            ],
+            localIPs: ["127.0.0.1", "192.168.22.21"],
+            arpTable: [:],
+            now: t1
+        )
+        XCTAssertTrue(tracker.updateResolvedHostname(ip: "192.168.22.68", hostname: "LAPTOP-AVTGO2V6"))
+
+        // Old 22.13 laptop merged into 22.68, inheriting custom name and accumulated traffic.
+        XCTAssertNil(tracker.snapshot(forIP: "192.168.22.13", now: t1))
+        let mergedLaptop = tracker.snapshot(forIP: "192.168.22.68", now: t1)
+        XCTAssertEqual(mergedLaptop?.displayName, "我的工作本")
+        XCTAssertEqual(mergedLaptop?.totalUpload, 1_400)
+        XCTAssertEqual(mergedLaptop?.totalDownload, 6_000)
+
+        // Second vivo phone (22.99) stays distinct from offline vivo phone (22.18) because
+        // brand-only fingerprint confidence < 100 and MAC is randomized.
+        XCTAssertNotNil(tracker.snapshot(forIP: "192.168.22.18", now: t1))
+        XCTAssertNotNil(tracker.snapshot(forIP: "192.168.22.99", now: t1))
+    }
+
     func testTrayActiveStateIncludesLANProxyAndConsolePagesAreContiguous() {
         XCTAssertTrue(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: true))
         XCTAssertFalse(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: false))
