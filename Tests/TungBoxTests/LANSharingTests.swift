@@ -606,6 +606,38 @@ final class LANSharingTests: XCTestCase {
         XCTAssertNotNil(tracker.snapshot(forIP: "192.168.22.99", now: t1))
     }
 
+    func testConnectionSourceFilterAndFirewallAndTCPPortConflictDetection() throws {
+        let localIPs: Set<String> = ["127.0.0.1", "::1", "192.168.22.21"]
+        XCTAssertTrue(ConnectionSourceFilter.all.matches(source: "127.0.0.1:50000", localIPs: localIPs))
+        XCTAssertTrue(ConnectionSourceFilter.all.matches(source: "192.168.22.18:50001", localIPs: localIPs))
+
+        XCTAssertTrue(ConnectionSourceFilter.local.matches(source: "127.0.0.1:50000", localIPs: localIPs))
+        XCTAssertTrue(ConnectionSourceFilter.local.matches(source: "192.168.22.21:50000", localIPs: localIPs))
+        XCTAssertTrue(ConnectionSourceFilter.local.matches(source: "198.18.0.5", localIPs: localIPs))
+        XCTAssertFalse(ConnectionSourceFilter.local.matches(source: "192.168.22.18:50001", localIPs: localIPs))
+
+        XCTAssertFalse(ConnectionSourceFilter.lan.matches(source: "127.0.0.1:50000", localIPs: localIPs))
+        XCTAssertFalse(ConnectionSourceFilter.lan.matches(source: "192.168.22.21:50000", localIPs: localIPs))
+        XCTAssertTrue(ConnectionSourceFilter.lan.matches(source: "192.168.22.18:50001", localIPs: localIPs))
+
+        XCTAssertEqual(LANNetworkInfo.parseFirewallState("Firewall is disabled. (State = 0)"), .disabled)
+        XCTAssertEqual(LANNetworkInfo.parseFirewallState("Firewall is enabled. (State = 1)"), .enabled)
+        XCTAssertEqual(LANNetworkInfo.parseFirewallState("Firewall is enabled. (State = 2)\nBlock all incoming connections"), .blockAll)
+        XCTAssertNil(LANFirewallState.disabled.warningTitle)
+        XCTAssertNotNil(LANFirewallState.enabled.warningTitle)
+        XCTAssertNotNil(LANFirewallState.blockAll.warningTitle)
+
+        let tcpConflict = try XCTUnwrap(LANNetworkInfo.parsePortConflict(
+            lsofOutput: """
+            COMMAND  PID USER FD TYPE DEVICE SIZE/OFF NODE NAME
+            clash   9001 user 9u IPv4 0x9999      0t0  TCP *:17891 (LISTEN)
+            """,
+            port: 17891
+        ))
+        XCTAssertEqual(tcpConflict.processName, "clash")
+        XCTAssertEqual(tcpConflict.pid, 9001)
+    }
+
     func testTrayActiveStateIncludesLANProxyAndConsolePagesAreContiguous() {
         XCTAssertTrue(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: true))
         XCTAssertFalse(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: false))

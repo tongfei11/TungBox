@@ -1,6 +1,33 @@
 import AppKit
 import Foundation
 
+enum ConnectionSourceFilter: Int, CaseIterable, Sendable {
+    case all = 0
+    case local = 1
+    case lan = 2
+
+    var title: String {
+        switch self {
+        case .all: return "全部"
+        case .local: return "本机"
+        case .lan: return "局域网"
+        }
+    }
+
+    func matches(source: String, localIPs: Set<String>) -> Bool {
+        switch self {
+        case .all:
+            return true
+        case .local:
+            let ip = LANDeviceTracker.normalizedSourceIP(source)
+            return !LANDeviceTracker.isExternalLANClientIP(ip, localIPs: localIPs)
+        case .lan:
+            let ip = LANDeviceTracker.normalizedSourceIP(source)
+            return LANDeviceTracker.isExternalLANClientIP(ip, localIPs: localIPs)
+        }
+    }
+}
+
 extension MainWindowController {
 
     func makeConnectionsView() -> NSView {
@@ -37,7 +64,7 @@ extension MainWindowController {
 
         // Filter bar
         let filterField = connectionFilterField
-        filterField.placeholderString = "过滤节点 / 域名 / IP / 规则..."
+        filterField.placeholderString = "过滤设备 / 节点 / 域名 / IP / 规则..."
         filterField.target = self
         filterField.action = #selector(connectionFilterChanged)
         filterField.translatesAutoresizingMaskIntoConstraints = false
@@ -48,6 +75,14 @@ extension MainWindowController {
             name: NSControl.textDidChangeNotification,
             object: filterField
         )
+
+        connectionSourceFilterControl.items = ConnectionSourceFilter.allCases.map(\.title)
+        connectionSourceFilterControl.selectedSegment = connectionSourceFilter.rawValue
+        connectionSourceFilterControl.target = self
+        connectionSourceFilterControl.action = #selector(connectionSourceFilterChanged(_:))
+        connectionSourceFilterControl.translatesAutoresizingMaskIntoConstraints = false
+        connectionSourceFilterControl.widthAnchor.constraint(equalToConstant: 186).isActive = true
+        ConsoleControlLayout.configurePageTabs(connectionSourceFilterControl)
 
         let refreshButton = MD3Button.makeIconButton(
             symbol: "arrow.clockwise",
@@ -70,7 +105,7 @@ extension MainWindowController {
         buttons.spacing = 10
         buttons.translatesAutoresizingMaskIntoConstraints = false
 
-        let toolbar = NSStackView(views: [filterField, buttons])
+        let toolbar = NSStackView(views: [filterField, connectionSourceFilterControl, buttons])
         toolbar.orientation = .horizontal
         toolbar.spacing = 12
         toolbar.alignment = .centerY
@@ -157,15 +192,22 @@ extension MainWindowController {
     }
 
     func filteredConnections() -> [ConnectionInfo] {
+        let localIPs = LANNetworkInfo.allLocalIPAddresses()
         let query = connectionFilterField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !query.isEmpty else { return connections }
         return connections.filter { conn in
-            conn.outbound.lowercased().contains(query) ||
-            conn.destination.lowercased().contains(query) ||
-            conn.source.lowercased().contains(query) ||
-            conn.status.lowercased().contains(query) ||
-            conn.rule.lowercased().contains(query) ||
-            conn.network.lowercased().contains(query)
+            guard connectionSourceFilter.matches(source: conn.source, localIPs: localIPs) else {
+                return false
+            }
+            guard !query.isEmpty else { return true }
+            let sourceIP = LANDeviceTracker.normalizedSourceIP(conn.source)
+            let deviceName = lanDeviceTracker.snapshot(forIP: sourceIP)?.displayName.lowercased() ?? ""
+            return conn.outbound.lowercased().contains(query) ||
+                conn.destination.lowercased().contains(query) ||
+                conn.source.lowercased().contains(query) ||
+                deviceName.contains(query) ||
+                conn.status.lowercased().contains(query) ||
+                conn.rule.lowercased().contains(query) ||
+                conn.network.lowercased().contains(query)
         }
     }
 
@@ -174,7 +216,11 @@ extension MainWindowController {
         guard window?.isVisible == true, window?.isMiniaturized == false,
               isConnectionsPageSelected() else { return }
         let rows = filteredConnections()
-        connectionCountLabel.stringValue = "共 \(rows.count) 条连接"
+        let isFiltered = connectionSourceFilter != .all
+            || !connectionFilterField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        connectionCountLabel.stringValue = isFiltered
+            ? "共 \(rows.count) / \(connections.count) 条连接"
+            : "共 \(rows.count) 条连接"
         guard rows != displayedConnections else { return }
         let sameOrder = rows.map(\.id) == displayedConnections.map(\.id)
         displayedConnections = rows
@@ -216,6 +262,11 @@ extension MainWindowController {
     }
 
     @objc func connectionFilterChanged() {
+        refreshConnectionsTable()
+    }
+
+    @objc func connectionSourceFilterChanged(_ sender: MD3SegmentedControl) {
+        connectionSourceFilter = ConnectionSourceFilter(rawValue: sender.selectedSegment) ?? .all
         refreshConnectionsTable()
     }
 
@@ -472,7 +523,13 @@ extension MainWindowController {
         switch columnID {
         case "network": text = connection.network
         case "status": text = connection.status
-        case "source": text = connection.source
+        case "source":
+            let ip = LANDeviceTracker.normalizedSourceIP(connection.source)
+            if let device = lanDeviceTracker.snapshot(forIP: ip), device.hasReadableName {
+                text = "\(device.displayName) (\(ip))"
+            } else {
+                text = connection.source
+            }
         case "destination": text = connection.destination
         case "rule": text = connection.rule
         case "outbound": text = connection.outbound

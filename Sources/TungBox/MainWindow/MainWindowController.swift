@@ -198,6 +198,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var lanAddresses: [LANInterfaceAddress] = []
     var lanSelectedIP: String?
     var lanPort53Conflict: LANPortConflict?
+    var lanProxyPortConflict: LANPortConflict?
+    var lanFirewallState: LANFirewallState = .disabled
     var lanARPTable: [String: String] = [:]
     var lanHostnameProbeTimes: [String: TimeInterval] = [:]
     var lanBonjourDiscovery: LANBonjourDiscovery?
@@ -262,6 +264,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var isRefreshingConnections = false
     weak var zeroStateView: NSView?
     let connectionFilterField = MD3TextField()
+    let connectionSourceFilterControl = MD3SegmentedControl()
+    var connectionSourceFilter: ConnectionSourceFilter = .all
     let connectionCountLabel = NSTextField(labelWithString: "共 0 条连接")
     var editingRuleID: UUID?
     var logLevelButtons: [MD3Checkbox]?
@@ -687,7 +691,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
 
         // Other reused leaf views only hold external self-sizing (`secondItem == nil`) constraints from `make*View()`.
         let reusableLeafViews: [NSView] = [
-            statusChip, tunStatusChip, modeControl, nodesModeControl, trafficPeriodControl,
+            statusChip, tunStatusChip, modeControl, nodesModeControl, trafficPeriodControl, connectionSourceFilterControl,
             homeProfileSelectorPopup, trayIconStylePopup, dnsStrategyPopup, tunStackPopup,
             externalIPRefreshButton, tunServiceToggleButton, tunServiceReinstallButton, tunServiceReloadButton,
             ruleSearchField, connectionFilterField,

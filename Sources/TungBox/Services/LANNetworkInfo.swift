@@ -2,6 +2,28 @@ import Darwin
 import Foundation
 import SystemConfiguration
 
+enum LANFirewallState: Equatable, Sendable {
+    case disabled
+    case enabled
+    case blockAll
+
+    var warningTitle: String? {
+        switch self {
+        case .disabled: return nil
+        case .enabled: return "macOS 防火墙已开启"
+        case .blockAll: return "macOS 防火墙正在阻止所有传入连接"
+        }
+    }
+
+    var warningSubtitle: String? {
+        switch self {
+        case .disabled: return nil
+        case .enabled: return "如局域网设备连不上，请在系统防火墙设置中允许 sing-box / TungBox 接收传入连接"
+        case .blockAll: return "当前系统防火墙会拦截所有局域网设备接入，请前往系统设置关闭「阻止所有传入连接」"
+        }
+    }
+}
+
 struct LANPortConflict: Equatable, Sendable {
     let processName: String
     let pid: Int
@@ -239,6 +261,37 @@ enum LANNetworkInfo {
         return host
     }
 
+    /// Checks macOS Application Firewall global state without requiring root privileges.
+    static func checkFirewallState() -> LANFirewallState {
+        let output = TunServiceManager.runProcessAndGetOutput(
+            "/usr/libexec/ApplicationFirewall/socketfilterfw",
+            args: ["--getglobalstate"],
+            timeout: 2.0
+        )
+        return parseFirewallState(output)
+    }
+
+    static func parseFirewallState(_ output: String) -> LANFirewallState {
+        let lower = output.lowercased()
+        if lower.contains("state = 2") || lower.contains("block all incoming") {
+            return .blockAll
+        }
+        if lower.contains("state = 1") || lower.contains("firewall is enabled") {
+            return .enabled
+        }
+        return .disabled
+    }
+
+    /// Checks whether a non-TungBox process is listening on the given TCP port.
+    static func detectTCPPortConflict(port: Int) -> LANPortConflict? {
+        let output = TunServiceManager.runProcessAndGetOutput(
+            "/usr/sbin/lsof",
+            args: ["-nP", "-iTCP:\(port)", "-sTCP:LISTEN"],
+            timeout: 2.0
+        )
+        return parsePortConflict(lsofOutput: output, port: port)
+    }
+
     /// Checks whether a non-TungBox process is currently bound to UDP/TCP port 53.
     static func detectPort53Conflict() -> LANPortConflict? {
         let output = TunServiceManager.runProcessAndGetOutput("/usr/sbin/lsof", args: ["-nP", "-i", ":53"], timeout: 2.0)
@@ -246,6 +299,11 @@ enum LANNetworkInfo {
     }
 
     static func parsePort53Conflict(lsofOutput: String) -> LANPortConflict? {
+        parsePortConflict(lsofOutput: lsofOutput, port: 53)
+    }
+
+    static func parsePortConflict(lsofOutput: String, port: Int) -> LANPortConflict? {
+        let portToken = ":\(port)"
         for rawLine in lsofOutput.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !line.isEmpty, !line.hasPrefix("COMMAND") else { continue }
@@ -256,10 +314,12 @@ enum LANNetworkInfo {
             // Ignore TungBox's own sing-box process.
             if command.lowercased().contains("sing-box") { continue }
             let nameField = fields[8...].joined(separator: " ")
-            // Match listening TCP or bound UDP sockets on :53 (ignore outbound client connections like ->8.8.8.8:53).
+            // Match listening TCP or bound UDP sockets (ignore outbound connections like ->8.8.8.8:53).
             if nameField.contains("->") { continue }
-            let isPort53 = nameField.contains(":53 ") || nameField.hasSuffix(":53") || nameField.contains(":53(")
-            guard isPort53 else { continue }
+            let matchesPort = nameField.contains("\(portToken) ")
+                || nameField.hasSuffix(portToken)
+                || nameField.contains("\(portToken)(")
+            guard matchesPort else { continue }
             let addr = fields[8]
             return LANPortConflict(processName: command, pid: pid, address: addr)
         }

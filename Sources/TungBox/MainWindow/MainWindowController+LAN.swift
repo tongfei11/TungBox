@@ -498,14 +498,17 @@ extension MainWindowController {
     func refreshLANNetworkInfo(forceARP: Bool = false) {
         let now = ProcessInfo.processInfo.systemUptime
         let shouldReadARP = forceARP || (now - lastLANARPProbeTime >= 15)
-        let shouldCheckPort53 = forceARP || lanSelectedItem == .gateway
+        let shouldCheckDiagnostics = forceARP || lanSelectedItem == .gateway || lanSelectedItem == .proxy
+        let configuredProxyPort = LANSharingConfig.proxyPort
         guard !isProbingLANNetwork else { return }
         isProbingLANNetwork = true
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let addresses = LANNetworkInfo.activeLANAddresses()
             let arp = shouldReadARP ? LANNetworkInfo.readARPTable() : nil
-            let port53Conflict = shouldCheckPort53 ? LANNetworkInfo.detectPort53Conflict() : nil
+            let port53Conflict = shouldCheckDiagnostics ? LANNetworkInfo.detectPort53Conflict() : nil
+            let proxyPortConflict = shouldCheckDiagnostics ? LANNetworkInfo.detectTCPPortConflict(port: configuredProxyPort) : nil
+            let firewallState = shouldCheckDiagnostics ? LANNetworkInfo.checkFirewallState() : nil
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.isProbingLANNetwork = false
@@ -524,14 +527,24 @@ extension MainWindowController {
                         self.persistLANDevices(force: false)
                     }
                 }
-                var port53Changed = false
-                if shouldCheckPort53, self.lanPort53Conflict != port53Conflict {
-                    self.lanPort53Conflict = port53Conflict
-                    port53Changed = true
+                var diagnosticsChanged = false
+                if shouldCheckDiagnostics {
+                    if self.lanPort53Conflict != port53Conflict {
+                        self.lanPort53Conflict = port53Conflict
+                        diagnosticsChanged = true
+                    }
+                    if self.lanProxyPortConflict != proxyPortConflict {
+                        self.lanProxyPortConflict = proxyPortConflict
+                        diagnosticsChanged = true
+                    }
+                    if let firewallState, self.lanFirewallState != firewallState {
+                        self.lanFirewallState = firewallState
+                        diagnosticsChanged = true
+                    }
                 }
                 if addressesChanged {
                     self.refreshLANPageIfVisible(forceRebuildDetail: self.lanSelectedItem == .proxy || self.lanSelectedItem == .gateway)
-                } else if port53Changed && self.lanSelectedItem == .gateway {
+                } else if diagnosticsChanged && (self.lanSelectedItem == .gateway || self.lanSelectedItem == .proxy) {
                     self.refreshLANPageIfVisible(forceRebuildDetail: true)
                 } else if arp != nil {
                     self.refreshLANPageIfVisible()
@@ -1016,6 +1029,8 @@ extension MainWindowController {
         stack.addArrangedSubview(statusCard)
         statusCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
 
+        appendLANFirewallAndPortNotices(in: stack, portConflict: lanProxyPortConflict, portLabel: "代理端口 \(settings.proxyPort)")
+
         // 2. Connection Info Grouped Card
         let ipPopup = MD3PopUpButton()
         ipPopup.removeAllItems()
@@ -1299,6 +1314,8 @@ extension MainWindowController {
             stack.addArrangedSubview(warnCard)
             warnCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
+
+        appendLANFirewallAndPortNotices(in: stack, portConflict: nil, portLabel: "DNS 端口 53")
 
         // 2. Gateway Connection Info Card
         let ipPopup = MD3PopUpButton()
@@ -1678,6 +1695,48 @@ extension MainWindowController {
         showToast("已复制网关地址：\(ip)")
     }
 
+    private func appendLANFirewallAndPortNotices(in stack: NSStackView, portConflict: LANPortConflict?, portLabel: String) {
+        var noticeRows: [NSView] = []
+
+        if let title = lanFirewallState.warningTitle, let subtitle = lanFirewallState.warningSubtitle {
+            let openFirewallBtn = MD3Button()
+            openFirewallBtn.title = "防火墙设置"
+            openFirewallBtn.style = .tonal
+            openFirewallBtn.target = self
+            openFirewallBtn.action = #selector(openFirewallSettingsFromLANClicked)
+            openFirewallBtn.translatesAutoresizingMaskIntoConstraints = false
+            openFirewallBtn.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+
+            noticeRows.append(makeLANRow(
+                icon: "flame",
+                title: title,
+                subtitle: subtitle,
+                trailing: openFirewallBtn
+            ))
+        }
+
+        if let portConflict {
+            let badge = LANThemedLabel("端口被占用", size: 12, weight: .semibold, tone: .accent)
+            noticeRows.append(makeLANRow(
+                icon: "exclamationmark.triangle",
+                title: "\(portLabel) 冲突",
+                subtitle: "\(portConflict.summary)，请更换端口或先关闭占用进程",
+                trailing: badge
+            ))
+        }
+
+        guard !noticeRows.isEmpty else { return }
+        let noticeCard = makeLANPanel(rows: noticeRows)
+        stack.addArrangedSubview(noticeCard)
+        noticeCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+
+    @objc func openFirewallSettingsFromLANClicked() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Firewall") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     @objc func openTunSettingsFromLANClicked() {
         selectPage(.settings)
         showSettingsSubpage(at: 2)
@@ -1781,6 +1840,8 @@ extension MainWindowController {
 
     @objc func inspectSelectedLANDeviceConnectionsClicked() {
         guard case .device(let ip) = lanSelectedItem else { return }
+        connectionSourceFilter = .lan
+        connectionSourceFilterControl.selectedSegment = ConnectionSourceFilter.lan.rawValue
         connectionFilterField.stringValue = ip
         selectPage(.connections)
         refreshConnectionsTable()
