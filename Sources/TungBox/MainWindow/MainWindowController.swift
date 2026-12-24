@@ -397,6 +397,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             page.refreshSubviews()
         }
         window?.contentView?.refreshSubviews()
+        if loadedTabIndices.contains(ConsolePage.nodes.rawValue) {
+            refreshNodeGroupsView()
+        }
     }
 
     init(store: Store, systemProxyManager: SystemProxyManager,

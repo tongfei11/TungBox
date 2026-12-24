@@ -694,7 +694,7 @@ extension MainWindowController {
 
             headerRow.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 16),
             headerRow.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -16),
-            headerRow.topAnchor.constraint(equalTo: doc.topAnchor, constant: 18),
+            headerRow.topAnchor.constraint(equalTo: doc.topAnchor, constant: 16),
 
             grid.leadingAnchor.constraint(equalTo: doc.leadingAnchor, constant: 16),
             grid.trailingAnchor.constraint(equalTo: doc.trailingAnchor, constant: -16),

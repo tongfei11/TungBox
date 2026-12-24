@@ -119,7 +119,7 @@ extension MainWindowController {
 
         NSLayoutConstraint.activate([
             headerStack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
-            headerStack.topAnchor.constraint(equalTo: view.topAnchor, constant: 28),
+            headerStack.topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
 
             ruleToolbar.leadingAnchor.constraint(equalTo: headerStack.leadingAnchor),
             ruleToolbar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),

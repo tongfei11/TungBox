@@ -155,7 +155,7 @@ extension MainWindowController {
 
         NSLayoutConstraint.activate([
             logTitle.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 32),
-            logTitle.topAnchor.constraint(equalTo: view.topAnchor, constant: 28),
+            logTitle.topAnchor.constraint(equalTo: view.topAnchor, constant: 44),
 
             toolbar.leadingAnchor.constraint(equalTo: logTitle.leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -32),
