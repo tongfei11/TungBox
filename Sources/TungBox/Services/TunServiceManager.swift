@@ -76,6 +76,9 @@ enum TunServiceManager {
     static let cachePath = "\(installDirectoryPath)/cache.db"
     static let flagPath = "\(installDirectoryPath)/tun-enabled"
     static let dnsBackupPath = "\(installDirectoryPath)/tun-dns-backup"
+    static let gatewayAnchor = "com.apple/tungbox.gateway"
+    static let gatewayForwardBackupPath = "\(installDirectoryPath)/tun-gateway-forward-backup"
+    static let gatewayPFTokenPath = "\(installDirectoryPath)/tun-gateway-pf-token"
     static let pidPath = "\(installDirectoryPath)/tun-service.pid"
     static let logPath = "\(installDirectoryPath)/tun-service.log"
     static let stdoutPath = "\(installDirectoryPath)/tun-service.out.log"
@@ -268,6 +271,7 @@ enum TunServiceManager {
         try? FileManager.default.removeItem(at: store.tunRequestFlagURL)
         try? FileManager.default.removeItem(at: store.tunRequestConfigURL)
         try? FileManager.default.removeItem(at: store.tunRequestHeartbeatURL)
+        try? FileManager.default.removeItem(at: store.tunGatewayFlagURL)
         try? rotateLargeLogIfNeeded()
         let stagingDirectory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TungBoxInstall-\(UUID().uuidString)", isDirectory: true)
@@ -356,6 +360,7 @@ enum TunServiceManager {
         try? FileManager.default.removeItem(at: store.tunRequestFlagURL)
         try? FileManager.default.removeItem(at: store.tunRequestConfigURL)
         try? FileManager.default.removeItem(at: store.tunRequestHeartbeatURL)
+        try? FileManager.default.removeItem(at: store.tunGatewayFlagURL)
         let command = [
             "rm -f \(shellQuote(flagPath))",
             stopChildCommand(),
@@ -477,10 +482,23 @@ enum TunServiceManager {
         return iface
     }
 
+    static func setGatewayRequested(_ enabled: Bool, store: Store) {
+        let url = store.tunGatewayFlagURL
+        if enabled {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                FileManager.default.createFile(atPath: url.path, contents: Data())
+            }
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        } else {
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     static func disable(store: Store) throws {
         try? FileManager.default.removeItem(at: store.tunRequestFlagURL)
         try? FileManager.default.removeItem(at: store.tunRequestConfigURL)
         try? FileManager.default.removeItem(at: store.tunRequestHeartbeatURL)
+        try? FileManager.default.removeItem(at: store.tunGatewayFlagURL)
     }
 
     static func refreshRequestHeartbeat(store: Store) {
@@ -751,12 +769,16 @@ enum TunServiceManager {
         REQUEST_CONFIG=\(shellQuote(store.tunRequestConfigURL.path))
         REQUEST_FLAG=\(shellQuote(store.tunRequestFlagURL.path))
         REQUEST_HEARTBEAT=\(shellQuote(store.tunRequestHeartbeatURL.path))
+        REQUEST_GATEWAY_FLAG=\(shellQuote(store.tunGatewayFlagURL.path))
         PIDFILE=\(shellQuote(pidPath))
         LOG=\(shellQuote(logPath))
         DNS_BACKUP=\(shellQuote(dnsBackupPath))
+        GATEWAY_ANCHOR=\(shellQuote(gatewayAnchor))
+        GATEWAY_FWD_BACKUP=\(shellQuote(gatewayForwardBackupPath))
+        GATEWAY_PF_TOKEN=\(shellQuote(gatewayPFTokenPath))
         TUN_DNS_ADDR="\(tunDNSIPv4Address)"
         CHILD=""
-        SCRIPT_VERSION="2026-09-tun-recovery-v27"
+        SCRIPT_VERSION="2026-12-tun-recovery-v28"
         REQUEST_MAX_AGE=30
         CLEANING_UP=0
         LOG_MAX_BYTES=1048576
@@ -987,11 +1009,67 @@ enum TunServiceManager {
           return 0
         }
 
+        has_gateway_request() {
+          [ -L "$REQUEST_GATEWAY_FLAG" ] && return 1
+          [ -f "$REQUEST_GATEWAY_FLAG" ] || return 1
+          return 0
+        }
+
+        apply_lan_gateway() {
+          if ! has_gateway_request; then
+            teardown_lan_gateway
+            return 0
+          fi
+          phys="$(active_physical_interface)"
+          if [ -z "$phys" ]; then
+            echo "$(date '+%Y-%m-%d %H:%M:%S') LAN gateway skipped: no active physical interface" >> "$LOG"
+            return 0
+          fi
+          if [ ! -f "$GATEWAY_FWD_BACKUP" ]; then
+            orig_fwd="$(/usr/sbin/sysctl -n net.inet.ip.forwarding 2>/dev/null || echo 0)"
+            echo "$orig_fwd" > "$GATEWAY_FWD_BACKUP"
+            chown root:wheel "$GATEWAY_FWD_BACKUP" 2>/dev/null || true
+            chmod 600 "$GATEWAY_FWD_BACKUP" 2>/dev/null || true
+          fi
+          /usr/sbin/sysctl -w net.inet.ip.forwarding=1 >/dev/null 2>&1 || true
+
+          if [ ! -f "$GATEWAY_PF_TOKEN" ]; then
+            pf_out="$(/sbin/pfctl -E 2>&1 || true)"
+            pf_token="$(echo "$pf_out" | awk '/Token/{print $NF; exit}')"
+            if [ -n "$pf_token" ]; then
+              echo "$pf_token" > "$GATEWAY_PF_TOKEN"
+              chown root:wheel "$GATEWAY_PF_TOKEN" 2>/dev/null || true
+              chmod 600 "$GATEWAY_PF_TOKEN" 2>/dev/null || true
+            fi
+          fi
+          printf 'nat on %s inet from !(%s) to any -> (%s)\n' "$phys" "$phys" "$phys" | /sbin/pfctl -a "$GATEWAY_ANCHOR" -f - >/dev/null 2>&1 || true
+          echo "$(date '+%Y-%m-%d %H:%M:%S') LAN gateway enabled (forwarding=1, pf anchor=$GATEWAY_ANCHOR on $phys)" >> "$LOG"
+        }
+
+        teardown_lan_gateway() {
+          if [ -f "$GATEWAY_PF_TOKEN" ] || [ -f "$GATEWAY_FWD_BACKUP" ]; then
+            /sbin/pfctl -a "$GATEWAY_ANCHOR" -F all >/dev/null 2>&1 || true
+          fi
+          if [ -f "$GATEWAY_PF_TOKEN" ]; then
+            pf_token="$(cat "$GATEWAY_PF_TOKEN" 2>/dev/null || true)"
+            if [ -n "$pf_token" ]; then
+              /sbin/pfctl -X "$pf_token" >/dev/null 2>&1 || true
+            fi
+            rm -f "$GATEWAY_PF_TOKEN"
+          fi
+          if [ -f "$GATEWAY_FWD_BACKUP" ]; then
+            orig_fwd="$(cat "$GATEWAY_FWD_BACKUP" 2>/dev/null || echo 0)"
+            case "$orig_fwd" in 0|1) ;; *) orig_fwd=0 ;; esac
+            /usr/sbin/sysctl -w "net.inet.ip.forwarding=$orig_fwd" >/dev/null 2>&1 || true
+            rm -f "$GATEWAY_FWD_BACKUP"
+            echo "$(date '+%Y-%m-%d %H:%M:%S') LAN gateway cleaned up (forwarding=$orig_fwd)" >> "$LOG"
+          fi
+        }
+
         clean_routes() {
           echo "$(date '+%Y-%m-%d %H:%M:%S') cleaning up TUN routes" >> "$LOG"
-          # Restore the system DNS first: clean_routes runs on every teardown path
-          # (startup, config reload, sing-box exit, daemon shutdown), so centralizing
-          # the restore here guarantees the TUN DNS is never left behind.
+          # Always tear down LAN gateway forwarding/NAT and restore system DNS first.
+          teardown_lan_gateway
           restore_tun_dns
           cleaned=0
           for ifname in $(/sbin/ifconfig -l 2>/dev/null | tr ' ' '\\n' | grep '^utun'); do
@@ -1109,6 +1187,7 @@ enum TunServiceManager {
             CHILD=$!
             echo "$CHILD" > "$PIDFILE"
             flush_dns_after_tun_up
+            apply_lan_gateway
             while kill -0 "$CHILD" >/dev/null 2>&1; do
               if ! has_request; then
                 echo "$(date '+%Y-%m-%d %H:%M:%S') stopping sing-box TUN" >> "$LOG"
@@ -1209,6 +1288,7 @@ enum TunServiceManager {
             && script.contains("REQUEST_CONFIG=")
             && script.contains("REQUEST_FLAG=")
             && script.contains("REQUEST_HEARTBEAT=")
+            && script.contains("REQUEST_GATEWAY_FLAG=")
             && script.contains("request_is_stale")
             && script.contains("sync_requested_config")
             && script.contains("route_safe_to_start")
@@ -1219,7 +1299,10 @@ enum TunServiceManager {
             && script.contains("clean_routes")
             && script.contains("wait_for_pid_exit")
             && script.contains("stop_pid")
-            && script.contains("2026-09-tun-recovery-v27")
+            && script.contains("2026-12-tun-recovery-v28")
+            && script.contains("apply_lan_gateway")
+            && script.contains("teardown_lan_gateway")
+            && script.contains(gatewayAnchor)
             && script.contains("rotate_log_if_big")
             && script.contains("clean_dns")
             && script.contains("flush_dns_after_tun_up")

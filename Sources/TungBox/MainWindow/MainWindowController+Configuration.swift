@@ -120,7 +120,8 @@ extension MainWindowController {
             fallbackProxyTag: nodes.first?.tag ?? "direct",
             cachePath: TunServiceManager.cachePath,
             clashAPIPort: TungBoxConfig.tunDaemonClashPort,
-            clashAPISecret: TungBoxConfig.tunClashAPISecret
+            clashAPISecret: TungBoxConfig.tunClashAPISecret,
+            lanGatewayEnabled: isLANGatewayEnabled
         )
         let prepared = builder.prepare(config)
         prepared.diagnostics.forEach { appendLog($0) }

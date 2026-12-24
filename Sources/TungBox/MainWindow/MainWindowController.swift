@@ -189,11 +189,14 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     var isTunEnabled = UserDefaults.standard.object(forKey: "tunEnabled") as? Bool ?? false
     var lanSharingMode: LANSharingMode = .off
     var isLANProxyEnabled: Bool { lanSharingMode == .proxy }
+    var isLANGatewayEnabled: Bool { lanSharingMode == .gateway }
     var lanDeviceTracker = LANDeviceTracker()
+    let lanKeepAwakeManager = LANKeepAwakeManager()
     var lanSelectedItem: LANPageSelection = .proxy
     var lanRenderedSelection: LANPageSelection?
     var lanAddresses: [LANInterfaceAddress] = []
     var lanSelectedIP: String?
+    var lanPort53Conflict: LANPortConflict?
     var lanARPTable: [String: String] = [:]
     var lanHostnameProbeTimes: [String: TimeInterval] = [:]
     var lanBonjourDiscovery: LANBonjourDiscovery?
@@ -206,6 +209,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     weak var lanDetailContainer: NSView?
     weak var lanProxySwitch: MD3Switch?
     weak var lanProxyStatusChip: MD3StatusChip?
+    weak var lanGatewaySwitch: MD3Switch?
+    weak var lanGatewayStatusChip: MD3StatusChip?
+    weak var lanKeepAwakeCheckbox: MD3Checkbox?
     weak var lanPortField: MD3TextField?
     weak var lanAuthCheckbox: MD3Checkbox?
     weak var lanAuthUsernameField: MD3TextField?
@@ -595,6 +601,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         lanBonjourDiscovery = nil
         lanProxySwitch = nil
         lanProxyStatusChip = nil
+        lanGatewaySwitch = nil
+        lanGatewayStatusChip = nil
+        lanKeepAwakeCheckbox = nil
         lanPortField = nil
         lanAuthCheckbox = nil
         lanAuthUsernameField = nil

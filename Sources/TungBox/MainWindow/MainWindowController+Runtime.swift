@@ -100,6 +100,8 @@ extension MainWindowController {
                 isTunEnabled = false
                 isSystemProxyEnabled = false
                 lanSharingMode = .off
+                lanKeepAwakeManager.setEnabled(false)
+                TunServiceManager.setGatewayRequested(false, store: storeCopy)
                 lanBonjourDiscovery?.stop()
                 lanBonjourDiscovery = nil
                 lanDeviceTracker.resetTransientState()
@@ -226,11 +228,25 @@ extension MainWindowController {
         case .tunWillStop: stopTunRequestHeartbeat()
         case .tunStopped:
             wasTunActiveInThisSession = false
+            if lanSharingMode == .gateway {
+                lanSharingMode = .off
+                LANSharingConfig.mode = .off
+                TunServiceManager.setGatewayRequested(false, store: store)
+                syncLANKeepAwakeState()
+                refreshLANPageIfVisible()
+            }
             refreshExternalIP(force: true)
         case .tunFailed(let error):
             stopTunRequestHeartbeat()
             isTunEnabled = false
             UserDefaults.standard.set(false, forKey: "tunEnabled")
+            if lanSharingMode == .gateway {
+                lanSharingMode = .off
+                LANSharingConfig.mode = .off
+                TunServiceManager.setGatewayRequested(false, store: store)
+                syncLANKeepAwakeState()
+                refreshLANPageIfVisible()
+            }
             tunTransition = .none
             syncProxyPreferenceControls()
             reportRuntimeFailure(error, operation: .tunStart)
@@ -306,10 +322,27 @@ extension MainWindowController {
         // already painted and the (slow) TUN bring-up happens in the background.
         isSystemProxyEnabled = UserDefaults.standard.bool(forKey: "systemProxyEnabled")
         let persistedLANMode = LANSharingConfig.mode
-        lanSharingMode = (persistedLANMode == .proxy) ? .proxy : .off
-        if persistedLANMode == .gateway {
-            LANSharingConfig.mode = .off
+        switch persistedLANMode {
+        case .proxy:
+            lanSharingMode = .proxy
+            TunServiceManager.setGatewayRequested(false, store: store)
+        case .gateway:
+            if TunServiceManager.status(store: store).isUsable {
+                lanSharingMode = .gateway
+                isTunEnabled = true
+                UserDefaults.standard.set(true, forKey: "tunEnabled")
+                TunServiceManager.setGatewayRequested(true, store: store)
+            } else {
+                lanSharingMode = .off
+                LANSharingConfig.mode = .off
+                TunServiceManager.setGatewayRequested(false, store: store)
+                appendLog("[局域网] TUN 服务不可用或需更新，已暂停恢复局域网网关\n")
+            }
+        case .off:
+            lanSharingMode = .off
+            TunServiceManager.setGatewayRequested(false, store: store)
         }
+        syncLANKeepAwakeState()
         if isSystemProxyEnabled || isTunEnabled || isLANProxyEnabled {
             // Show the "启动中" state + spinner up front so the home cards reflect the
             // pending bring-up immediately rather than flashing "未连接" first.
@@ -317,7 +350,7 @@ extension MainWindowController {
                 systemProxy: isSystemProxyEnabled ? .starting : FeatureTransition.none,
                 tun: isTunEnabled ? .starting : FeatureTransition.none
             )
-            appendLog("[启动] 恢复状态：系统代理=\(isSystemProxyEnabled ? "开" : "关")，TUN=\(isTunEnabled ? "开" : "关")，局域网代理=\(isLANProxyEnabled ? "开" : "关")\n")
+            appendLog("[启动] 恢复状态：系统代理=\(isSystemProxyEnabled ? "开" : "关")，TUN=\(isTunEnabled ? "开" : "关")，局域网=\(lanSharingMode.displayName)\n")
         } else {
             appendLog("[启动] 本次启动不自动开启代理。\n")
         }

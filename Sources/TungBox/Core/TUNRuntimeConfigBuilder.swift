@@ -38,6 +38,9 @@ struct TUNRuntimeConfigBuilder {
     let cachePath: String
     let clashAPIPort: Int
     let clashAPISecret: String
+    var lanGatewayEnabled: Bool = false
+
+    static let lanDNSInboundTag = "lan-dns-in"
 
     /// 分阶段返回诊断，保留调用层在接口探测、DNS 查询及最终校验前的日志顺序。
     func prepare(_ source: [String: Any]) -> Transformation {
@@ -52,10 +55,16 @@ struct TUNRuntimeConfigBuilder {
             diagnostics.append("[TUN] 原始配置已有 direct outbound\n")
         }
         let mode = ProxyModeConfig.readMode(from: config)
+        var effectiveSettings = settings
+        if lanGatewayEnabled && effectiveSettings.strictRoute {
+            effectiveSettings.strictRoute = false
+            diagnostics.append("[TUN] 局域网网关模式已自动关闭 strict_route，以允许局域网设备访问本机\n")
+        }
         config = Self.setTunEnabled(
-            true, in: config, settings: settings, device: device,
+            true, in: config, settings: effectiveSettings, device: device,
             fallbackProxyTag: fallbackProxyTag, cachePath: cachePath
         )
+        config = Self.applyLANGatewayDNSInbound(enabled: lanGatewayEnabled, in: config, diagnostics: &diagnostics)
         config = ProxyModeConfig.ensureModeSupport(in: config, mode: mode, fallbackProxyTag: fallbackProxyTag)
         config = stripLocalListenersForTunDaemon(in: config, diagnostics: &diagnostics)
         config = applyTunAutomaticEgressRouting(in: config, diagnostics: &diagnostics)
@@ -146,6 +155,44 @@ struct TUNRuntimeConfigBuilder {
         guard autoDetect || hasDefaultInterface || hasBoundOutbound else {
             throw NSError.user("TUN 配置缺少出口防回环设置：auto_route=true 时必须启用 auto_detect_interface、default_interface 或 outbound 绑定。")
         }
+    }
+
+    static func applyLANGatewayDNSInbound(
+        enabled: Bool,
+        in config: [String: Any],
+        diagnostics: inout [String]
+    ) -> [String: Any] {
+        var config = config
+        var inbounds = config["inbounds"] as? [[String: Any]] ?? []
+        inbounds.removeAll { ($0["tag"] as? String) == lanDNSInboundTag }
+
+        var route = config["route"] as? [String: Any] ?? [:]
+        var rules = route["rules"] as? [[String: Any]] ?? []
+        rules.removeAll { rule in
+            let inboundTags = rule["inbound"] as? [String] ?? []
+            return inboundTags == [lanDNSInboundTag] && (rule["action"] as? String) == "hijack-dns"
+        }
+
+        if enabled {
+            inbounds.append([
+                "type": "direct",
+                "tag": lanDNSInboundTag,
+                "listen": "0.0.0.0",
+                "listen_port": 53
+            ])
+            rules.insert([
+                "inbound": [lanDNSInboundTag],
+                "action": "hijack-dns"
+            ], at: 0)
+            diagnostics.append("[TUN] 局域网网关已注入 DNS 接管入站 \(lanDNSInboundTag) (0.0.0.0:53)\n")
+        }
+
+        config["inbounds"] = inbounds
+        if !rules.isEmpty || route["rules"] != nil {
+            route["rules"] = rules
+            config["route"] = route
+        }
+        return config
     }
 
     private func stripLocalListenersForTunDaemon(in config: [String: Any], diagnostics: inout [String]) -> [String: Any] {

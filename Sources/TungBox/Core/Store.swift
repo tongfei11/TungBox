@@ -43,6 +43,7 @@ final class Store: @unchecked Sendable {
     let tunRequestConfigURL: URL
     let tunRequestFlagURL: URL
     let tunRequestHeartbeatURL: URL
+    let tunGatewayFlagURL: URL
     let logURL: URL
     let appLogURL: URL
     let lanDevicesURL: URL
@@ -62,6 +63,7 @@ final class Store: @unchecked Sendable {
         tunRequestConfigURL = baseURL.appendingPathComponent("tun-request.json")
         tunRequestFlagURL = baseURL.appendingPathComponent("tun-request-enabled")
         tunRequestHeartbeatURL = baseURL.appendingPathComponent("tun-request-heartbeat")
+        tunGatewayFlagURL = baseURL.appendingPathComponent("tun-gateway-enabled")
         logURL = baseURL.appendingPathComponent("sing-box.log")
         appLogURL = baseURL.appendingPathComponent("app.log")
         lanDevicesURL = baseURL.appendingPathComponent("lan-devices.json")

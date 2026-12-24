@@ -456,6 +456,92 @@ final class LANSharingTests: XCTestCase {
         XCTAssertEqual(snap?.icon, .iphone)
     }
 
+    func testLANGatewayTUNConfigInjectsDNSInboundDisablesStrictRouteAndDetectsPort53Conflict() throws {
+        var settings = TUNConfig.Settings()
+        settings.strictRoute = true
+
+        let baseConfig: [String: Any] = [
+            "inbounds": [
+                ["type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": TungBoxConfig.mixedPort]
+            ],
+            "outbounds": [
+                ["type": "direct", "tag": "direct"],
+                ["type": "shadowsocks", "tag": "proxy-1", "server": "1.2.3.4", "server_port": 443]
+            ],
+            "route": [
+                "final": "proxy-1",
+                "rules": [
+                    ["protocol": "dns", "action": "hijack-dns"]
+                ]
+            ]
+        ]
+
+        let gatewayBuilder = TUNRuntimeConfigBuilder(
+            settings: settings,
+            device: .init(ipv4Address: TUNAddressPlan.interfaceIPv4, interfaceName: "utun29"),
+            fallbackProxyTag: "proxy-1",
+            cachePath: "/tmp/test-cache.db",
+            clashAPIPort: TungBoxConfig.tunDaemonClashPort,
+            clashAPISecret: "secret",
+            lanGatewayEnabled: true
+        )
+        let prepared = gatewayBuilder.prepare(baseConfig)
+        let inbounds = prepared.config["inbounds"] as? [[String: Any]] ?? []
+        let tunInbound = try XCTUnwrap(inbounds.first { ($0["type"] as? String) == "tun" })
+        XCTAssertEqual(tunInbound["strict_route"] as? Bool, false)
+
+        let dnsInbound = try XCTUnwrap(inbounds.first { ($0["tag"] as? String) == TUNRuntimeConfigBuilder.lanDNSInboundTag })
+        XCTAssertEqual(dnsInbound["type"] as? String, "direct")
+        XCTAssertEqual(dnsInbound["listen"] as? String, "0.0.0.0")
+        XCTAssertEqual(dnsInbound["listen_port"] as? Int, 53)
+
+        let route = prepared.config["route"] as? [String: Any] ?? [:]
+        let rules = route["rules"] as? [[String: Any]] ?? []
+        XCTAssertTrue(rules.contains { ($0["inbound"] as? [String]) == [TUNRuntimeConfigBuilder.lanDNSInboundTag] && ($0["action"] as? String) == "hijack-dns" })
+
+        // Disabling gateway removes `lan-dns-in` and keeps `strict_route` user preference.
+        let normalBuilder = TUNRuntimeConfigBuilder(
+            settings: settings,
+            device: .init(ipv4Address: TUNAddressPlan.interfaceIPv4, interfaceName: "utun29"),
+            fallbackProxyTag: "proxy-1",
+            cachePath: "/tmp/test-cache.db",
+            clashAPIPort: TungBoxConfig.tunDaemonClashPort,
+            clashAPISecret: "secret",
+            lanGatewayEnabled: false
+        )
+        let normalPrepared = normalBuilder.prepare(prepared.config)
+        let normalInbounds = normalPrepared.config["inbounds"] as? [[String: Any]] ?? []
+        XCTAssertNil(normalInbounds.first { ($0["tag"] as? String) == TUNRuntimeConfigBuilder.lanDNSInboundTag })
+        let normalTun = try XCTUnwrap(normalInbounds.first { ($0["type"] as? String) == "tun" })
+        XCTAssertEqual(normalTun["strict_route"] as? Bool, true)
+
+        // Port 53 conflict parser ignores sing-box and outbound queries, catches dnsmasq.
+        let lsofClean = """
+        COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME
+        sing-box 1234 root   12u  IPv4 0x1111      0t0  UDP *:53
+        curl     5678 user    5u  IPv4 0x2222      0t0  UDP 192.168.1.10:55555->8.8.8.8:53
+        """
+        XCTAssertNil(LANNetworkInfo.parsePort53Conflict(lsofOutput: lsofClean))
+
+        let lsofConflict = """
+        COMMAND   PID USER   FD   TYPE DEVICE SIZE/OFF NODE NAME
+        sing-box 1234 root   12u  IPv4 0x1111      0t0  UDP *:53
+        dnsmasq  4321 root    4u  IPv4 0x3333      0t0  UDP *:53
+        """
+        let conflict = try XCTUnwrap(LANNetworkInfo.parsePort53Conflict(lsofOutput: lsofConflict))
+        XCTAssertEqual(conflict.processName, "dnsmasq")
+        XCTAssertEqual(conflict.pid, 4321)
+        XCTAssertEqual(conflict.address, "*:53")
+
+        // Gateway flag file lifecycle.
+        try withTempStore(prefix: "TungBox-GatewayFlag") { store, _ in
+            TunServiceManager.setGatewayRequested(true, store: store)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: store.tunGatewayFlagURL.path))
+            try TunServiceManager.disable(store: store)
+            XCTAssertFalse(FileManager.default.fileExists(atPath: store.tunGatewayFlagURL.path))
+        }
+    }
+
     func testTrayActiveStateIncludesLANProxyAndConsolePagesAreContiguous() {
         XCTAssertTrue(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: true))
         XCTAssertFalse(TrayPresentationState.isActive(systemProxyEnabled: false, tunEnabled: false, lanProxyEnabled: false))

@@ -423,30 +423,45 @@ extension MainWindowController {
         if shouldRebuildDetail {
             rebuildLANDetail()
         } else {
-            syncLANProxyStatusControls()
+            syncLANModeStatusControls()
         }
     }
 
-    private func syncLANProxyStatusControls() {
-        guard lanRenderedSelection == .proxy else { return }
-        if let toggle = lanProxySwitch, toggle.isOn != isLANProxyEnabled {
-            toggle.setOn(isLANProxyEnabled, animated: true)
+    private func syncLANModeStatusControls() {
+        if lanRenderedSelection == .proxy {
+            if let toggle = lanProxySwitch, toggle.isOn != isLANProxyEnabled {
+                toggle.setOn(isLANProxyEnabled, animated: true)
+            }
+            let targetStatus: MD3StatusChip.Status = isLANProxyEnabled ? .active : .inactive
+            if let chip = lanProxyStatusChip, chip.status != targetStatus {
+                chip.status = targetStatus
+            }
+        } else if lanRenderedSelection == .gateway {
+            if let toggle = lanGatewaySwitch, toggle.isOn != isLANGatewayEnabled {
+                toggle.setOn(isLANGatewayEnabled, animated: true)
+            }
+            let targetStatus: MD3StatusChip.Status = isLANGatewayEnabled ? .active : .inactive
+            if let chip = lanGatewayStatusChip, chip.status != targetStatus {
+                chip.status = targetStatus
+            }
         }
-        let targetStatus: MD3StatusChip.Status = isLANProxyEnabled ? .active : .inactive
-        if let chip = lanProxyStatusChip, chip.status != targetStatus {
-            chip.status = targetStatus
-        }
+    }
+
+    func syncLANKeepAwakeState() {
+        lanKeepAwakeManager.setEnabled(isLANGatewayEnabled && LANSharingConfig.keepAwakeEnabled)
     }
 
     func refreshLANNetworkInfo(forceARP: Bool = false) {
         let now = ProcessInfo.processInfo.systemUptime
         let shouldReadARP = forceARP || (now - lastLANARPProbeTime >= 15)
+        let shouldCheckPort53 = forceARP || lanSelectedItem == .gateway
         guard !isProbingLANNetwork else { return }
         isProbingLANNetwork = true
 
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let addresses = LANNetworkInfo.activeLANAddresses()
             let arp = shouldReadARP ? LANNetworkInfo.readARPTable() : nil
+            let port53Conflict = shouldCheckPort53 ? LANNetworkInfo.detectPort53Conflict() : nil
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.isProbingLANNetwork = false
@@ -465,8 +480,15 @@ extension MainWindowController {
                         self.persistLANDevices(force: false)
                     }
                 }
+                var port53Changed = false
+                if shouldCheckPort53, self.lanPort53Conflict != port53Conflict {
+                    self.lanPort53Conflict = port53Conflict
+                    port53Changed = true
+                }
                 if addressesChanged {
-                    self.refreshLANPageIfVisible(forceRebuildDetail: self.lanSelectedItem == .proxy)
+                    self.refreshLANPageIfVisible(forceRebuildDetail: self.lanSelectedItem == .proxy || self.lanSelectedItem == .gateway)
+                } else if port53Changed && self.lanSelectedItem == .gateway {
+                    self.refreshLANPageIfVisible(forceRebuildDetail: true)
                 } else if arp != nil {
                     self.refreshLANPageIfVisible()
                 }
@@ -579,8 +601,8 @@ extension MainWindowController {
     }
 
     func setLANSharingMode(_ targetMode: LANSharingMode, source: String) {
-        if targetMode == .gateway {
-            showToast("局域网网关（透明旁路由）将在下一阶段提供")
+        let previousMode = lanSharingMode
+        guard previousMode != targetMode else {
             refreshLANPageIfVisible()
             return
         }
@@ -597,26 +619,75 @@ extension MainWindowController {
                 refreshLANPageIfVisible()
                 return
             }
-        }
-
-        let previousMode = lanSharingMode
-        guard previousMode != targetMode else {
-            refreshLANPageIfVisible()
-            return
+        } else if targetMode == .gateway {
+            let tunStatus = TunServiceManager.status(store: store)
+            guard tunStatus.isUsable else {
+                let message = tunStatus.needsUpdate
+                    ? "局域网网关需要更新 TUN 守护服务，请前往 设置 > TUN 设置 重新安装"
+                    : "局域网网关依赖 TUN 服务，请先前往 设置 > TUN 设置 安装 TUN 服务"
+                showToast(message, style: .warning)
+                refreshLANPageIfVisible()
+                return
+            }
+            if let conflict = LANNetworkInfo.detectPort53Conflict() {
+                lanPort53Conflict = conflict
+                showToast("53 端口被占用：\(conflict.summary)，请先释放后再开启局域网网关", style: .warning)
+                refreshLANPageIfVisible(forceRebuildDetail: lanSelectedItem == .gateway)
+                return
+            }
         }
 
         lanSharingMode = targetMode
         LANSharingConfig.mode = targetMode
+        TunServiceManager.setGatewayRequested(targetMode == .gateway, store: store)
+        syncLANKeepAwakeState()
         refreshTrayIcon()
         refreshLANPageIfVisible()
 
-        let actionName = targetMode == .proxy ? "开启" : "关闭"
-        appendLog("[局域网] \(source)已\(actionName)局域网代理（端口 \(LANSharingConfig.proxyPort)）\n")
-        RecentStatusTracker.shared.record("局域网代理已\(actionName)", level: .info)
+        if targetMode == .gateway {
+            appendLog("[局域网] \(source)已开启局域网网关（透明旁路由，自动接管 :53 DNS 与内核转发）\n")
+            RecentStatusTracker.shared.record("局域网网关已开启", level: .info)
 
-        // If user proxy is already running, force restart so sing-box picks up the added/removed `lan-mixed-in` listener.
-        let needRestart = runner.isRunning && (isSystemProxyEnabled || targetMode == .proxy)
-        reconcileRuntime(reason: "\(source)\(actionName)局域网代理", forceRestart: needRestart, refreshNodeDelays: false)
+            if isTunEnabled && TunServiceManager.hasEnableRequest(store: store) {
+                // Already running TUN: reload in place to inject `lan-dns-in` and trigger `apply_lan_gateway`.
+                Task { [weak self] in
+                    guard let self else { return }
+                    _ = await self.reloadTunConfigInPlace(configText: self.editor.string, reason: "\(source)开启局域网网关")
+                }
+                // If transitioning from `.proxy`, also stop/restart user proxy to release `lan-mixed-in`.
+                if previousMode == .proxy {
+                    let needUserRestart = runner.isRunning && isSystemProxyEnabled
+                    reconcileRuntime(reason: "\(source)切换至局域网网关", forceRestart: needUserRestart, refreshNodeDelays: false)
+                }
+            } else {
+                isTunEnabled = true
+                UserDefaults.standard.set(true, forKey: "tunEnabled")
+                beginFeatureTransition(tun: .starting)
+                syncProxyPreferenceControls()
+                let needUserRestart = (previousMode == .proxy) && runner.isRunning && isSystemProxyEnabled
+                reconcileRuntime(reason: "\(source)开启局域网网关", forceRestart: needUserRestart, refreshNodeDelays: false)
+            }
+            return
+        }
+
+        if previousMode == .gateway {
+            appendLog("[局域网] \(source)已关闭局域网网关\n")
+            RecentStatusTracker.shared.record("局域网网关已关闭", level: .info)
+            if isTunEnabled && TunServiceManager.hasEnableRequest(store: store) {
+                Task { [weak self] in
+                    guard let self else { return }
+                    _ = await self.reloadTunConfigInPlace(configText: self.editor.string, reason: "\(source)关闭局域网网关")
+                }
+            }
+        }
+
+        if targetMode == .proxy || previousMode == .proxy {
+            let actionName = targetMode == .proxy ? "开启" : "关闭"
+            appendLog("[局域网] \(source)已\(actionName)局域网代理（端口 \(LANSharingConfig.proxyPort)）\n")
+            RecentStatusTracker.shared.record("局域网代理已\(actionName)", level: .info)
+            let needRestart = runner.isRunning && (isSystemProxyEnabled || targetMode == .proxy)
+            reconcileRuntime(reason: "\(source)\(actionName)局域网代理", forceRestart: needRestart, refreshNodeDelays: false)
+        }
     }
 
     // MARK: - Master Column
@@ -658,13 +729,14 @@ extension MainWindowController {
             iconName: "wifi.router",
             title: "局域网网关",
             subtitle: "透明旁路由",
-            badge: "Phase 2",
-            activeDot: false,
-            muted: true,
+            badge: isLANGatewayEnabled ? "运行中" : "已关闭",
+            activeDot: isLANGatewayEnabled,
+            muted: false,
             selected: lanSelectedItem == .gateway
         )
         gatewayRow.onClick = { [weak self] in
             self?.lanSelectedItem = .gateway
+            self?.refreshLANNetworkInfo(forceARP: true)
             self?.refreshLANPage()
         }
         addMasterRow(gatewayRow, to: stack)
@@ -1096,27 +1168,172 @@ extension MainWindowController {
     }
 
     private func buildLANGatewayDetail(in stack: NSStackView) {
-        let badge = LANThemedLabel("Phase 2 规划中", size: 12, weight: .semibold, tone: .accent)
-        let headerRow = makeLANRow(
+        let activeIP = lanSelectedIP ?? lanAddresses.first?.ip ?? "未检测到局域网 IP"
+        let tunStatus = TunServiceManager.status(store: store)
+
+        // 1. Gateway Status & Toggle Card
+        let statusChip = MD3StatusChip()
+        statusChip.status = isLANGatewayEnabled ? .active : .inactive
+        statusChip.translatesAutoresizingMaskIntoConstraints = false
+        self.lanGatewayStatusChip = statusChip
+
+        let toggle = MD3Switch()
+        toggle.setOn(isLANGatewayEnabled, animated: false)
+        toggle.target = self
+        toggle.action = #selector(lanGatewaySwitchToggled(_:))
+        toggle.translatesAutoresizingMaskIntoConstraints = false
+        self.lanGatewaySwitch = toggle
+
+        let trailingStatus = NSStackView(views: [statusChip, toggle])
+        trailingStatus.orientation = .horizontal
+        trailingStatus.alignment = .centerY
+        trailingStatus.spacing = 12
+        trailingStatus.translatesAutoresizingMaskIntoConstraints = false
+
+        let toggleRow = makeLANRow(
             icon: "wifi.router",
-            title: "局域网网关（透明旁路由）",
-            subtitle: "基于 root TUN 服务 + 内核转发 + pf NAT + :53 DNS 接管",
-            trailing: badge
+            title: "局域网网关",
+            subtitle: "透明旁路由模式：设备改网关与 DNS 即可走代理，无需配置代理端口（与局域网代理互斥）",
+            trailing: trailingStatus
+        )
+        let statusCard = makeLANPanel(rows: [toggleRow])
+        stack.addArrangedSubview(statusCard)
+        statusCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        // Optional warning card if TUN service is not installed or needs update to v28
+        if !tunStatus.isUsable {
+            let goTunBtn = MD3Button()
+            goTunBtn.title = tunStatus.needsUpdate ? "前往更新" : "前往安装"
+            goTunBtn.style = .filled
+            goTunBtn.target = self
+            goTunBtn.action = #selector(openTunSettingsFromLANClicked)
+            goTunBtn.translatesAutoresizingMaskIntoConstraints = false
+            goTunBtn.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+
+            let warnRow = makeLANRow(
+                icon: "exclamationmark.triangle",
+                title: tunStatus.needsUpdate ? "需要更新 TUN 守护服务" : "尚未安装 TUN 守护服务",
+                subtitle: tunStatus.needsUpdate
+                    ? "当前 TUN 守护脚本版本不支持局域网网关转发与 NAT，请重新安装后开启"
+                    : "局域网网关依赖 root TUN 守护进程，请先安装 TUN 服务",
+                trailing: goTunBtn
+            )
+            let warnCard = makeLANPanel(rows: [warnRow])
+            stack.addArrangedSubview(warnCard)
+            warnCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+
+        // 2. Gateway Connection Info Card
+        let ipPopup = MD3PopUpButton()
+        ipPopup.removeAllItems()
+        if lanAddresses.isEmpty {
+            ipPopup.addItem(withTitle: "未检测到局域网 IP")
+            ipPopup.isEnabled = false
+        } else {
+            for addr in lanAddresses {
+                let suffix = addr.isPrimary ? " (\(addr.displayName) · 默认)" : " (\(addr.displayName))"
+                ipPopup.addItem(withTitle: "\(addr.ip)\(suffix)")
+            }
+            if let idx = lanAddresses.firstIndex(where: { $0.ip == activeIP }) {
+                ipPopup.selectItem(at: idx)
+            }
+            ipPopup.isEnabled = true
+        }
+        ipPopup.target = self
+        ipPopup.action = #selector(lanIPSelectionChanged(_:))
+        ipPopup.translatesAutoresizingMaskIntoConstraints = false
+        ipPopup.heightAnchor.constraint(equalToConstant: ConsoleControlLayout.actionHeight).isActive = true
+        ipPopup.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        self.lanIPPopup = ipPopup
+
+        let refreshIPButton = MD3Button.makeIconButton(
+            symbol: "arrow.clockwise",
+            tooltip: "刷新本机局域网地址与端口状态",
+            style: .icon,
+            target: self,
+            action: #selector(refreshLANAddressesClicked)
         )
 
-        let desc = LANThemedLabel(
-            "同一局域网下的手机、Apple TV、Switch 等设备只需将默认网关与 DNS 设为本机局域网 IP，即可透明走代理，无需逐个配置代理端口。\n\n该模式与「局域网代理」互斥切换，将在 Phase 2 中完整上线。",
-            size: 12.5,
-            tone: .secondary
-        )
-        desc.lineBreakMode = .byWordWrapping
-        desc.maximumNumberOfLines = 0
-        desc.usesSingleLineMode = false
-        desc.cell?.wraps = true
+        let ipTrailing = NSStackView(views: [ipPopup, refreshIPButton])
+        ipTrailing.orientation = .horizontal
+        ipTrailing.alignment = .centerY
+        ipTrailing.spacing = 8
+        ipTrailing.translatesAutoresizingMaskIntoConstraints = false
 
-        let card = makeLANPanel(rows: [headerRow, desc])
-        stack.addArrangedSubview(card)
-        card.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        let ipRow = makeLANRow(
+            icon: "wifi",
+            title: "本机局域网 IP",
+            subtitle: "作为同局域网其他设备的默认网关与 DNS 服务器",
+            trailing: ipTrailing
+        )
+
+        let gwLabel = LANThemedLabel(activeIP, size: 13.5, weight: .semibold, tone: .primary, monospaced: true)
+        gwLabel.isSelectable = true
+        let copyGWBtn = MD3Button.makeIconButton(
+            symbol: "doc.on.doc",
+            tooltip: "复制网关与 DNS 地址",
+            style: .icon,
+            target: self,
+            action: #selector(copyLANGatewayIPClicked)
+        )
+        let gwTrailing = NSStackView(views: [gwLabel, copyGWBtn])
+        gwTrailing.orientation = .horizontal
+        gwTrailing.alignment = .centerY
+        gwTrailing.spacing = 10
+        gwTrailing.translatesAutoresizingMaskIntoConstraints = false
+
+        let gwRow = makeLANRow(
+            icon: "arrow.triangle.branch",
+            title: "网关 & DNS 地址",
+            subtitle: "在目标设备的静态 IP 设置中，将路由器（网关）与 DNS 均填写此地址",
+            trailing: gwTrailing
+        )
+
+        let dnsStatusText: String
+        let dnsTone: LANThemedLabel.Tone
+        if let conflict = lanPort53Conflict {
+            dnsStatusText = "端口冲突：\(conflict.processName) (PID \(conflict.pid))"
+            dnsTone = .accent
+        } else {
+            dnsStatusText = isLANGatewayEnabled ? "运行中 (0.0.0.0:53)" : "53 端口可用"
+            dnsTone = isLANGatewayEnabled ? .success : .secondary
+        }
+        let dnsStatusLabel = LANThemedLabel(dnsStatusText, size: 12.5, weight: .medium, tone: dnsTone)
+        let dnsRow = makeLANRow(
+            icon: "server.rack",
+            title: "DNS 接管服务 (:53)",
+            subtitle: "自动拦截并分流局域网设备的 DNS 查询，支持 Fake-IP",
+            trailing: dnsStatusLabel
+        )
+
+        let infoCard = makeLANGroupedCard(
+            title: "接入信息",
+            rows: [ipRow, gwRow, dnsRow],
+            footer: "设备接入方式：在手机、Apple TV 或 Switch 的 Wi-Fi 设置中将 IP 配置改为「手动」，保留原设备 IP 与子网掩码，将「路由器（网关）」和「DNS」均改为 \(activeIP)。"
+        )
+        stack.addArrangedSubview(infoCard)
+        infoCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+
+        // 3. Gateway Options Card
+        let keepAwakeCheckbox = MD3Checkbox(checkboxWithTitle: "", target: self, action: #selector(lanKeepAwakeCheckboxChanged(_:)))
+        keepAwakeCheckbox.state = LANSharingConfig.keepAwakeEnabled ? .on : .off
+        keepAwakeCheckbox.translatesAutoresizingMaskIntoConstraints = false
+        self.lanKeepAwakeCheckbox = keepAwakeCheckbox
+
+        let keepAwakeRow = makeLANRow(
+            icon: "moon.zzz",
+            title: "网关运行时防止系统休眠",
+            subtitle: "使用 IOKit 电源断言阻止 Mac 自动进入休眠，避免局域网设备断网",
+            trailing: keepAwakeCheckbox
+        )
+
+        let optionsCard = makeLANGroupedCard(
+            title: "网关选项",
+            rows: [keepAwakeRow],
+            footer: "关闭局域网网关、关闭 TUN 或退出 TungBox 时，系统内核转发（net.inet.ip.forwarding）与专属 pf NAT 规则（com.apple/tungbox.gateway）均会自动清理还原。"
+        )
+        stack.addArrangedSubview(optionsCard)
+        optionsCard.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
     }
 
     private func buildLANDeviceDetail(_ device: LANDeviceSnapshot, in stack: NSStackView) {
@@ -1360,6 +1577,32 @@ extension MainWindowController {
 
     @objc func lanProxySwitchToggled(_ sender: MD3Switch) {
         setLANSharingMode(sender.isOn ? .proxy : .off, source: "局域网页面")
+    }
+
+    @objc func lanGatewaySwitchToggled(_ sender: MD3Switch) {
+        setLANSharingMode(sender.isOn ? .gateway : .off, source: "局域网页面")
+    }
+
+    @objc func lanKeepAwakeCheckboxChanged(_ sender: MD3Checkbox) {
+        let enabled = sender.state == .on
+        LANSharingConfig.keepAwakeEnabled = enabled
+        syncLANKeepAwakeState()
+        showToast(enabled ? "已开启网关防休眠" : "已关闭网关防休眠")
+    }
+
+    @objc func copyLANGatewayIPClicked() {
+        guard let ip = lanSelectedIP ?? lanAddresses.first?.ip else {
+            showToast("未检测到可用局域网 IP", style: .warning)
+            return
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(ip, forType: .string)
+        showToast("已复制网关地址：\(ip)")
+    }
+
+    @objc func openTunSettingsFromLANClicked() {
+        selectPage(.settings)
+        showSettingsSubpage(at: 2)
     }
 
     @objc func lanIPSelectionChanged(_ sender: MD3PopUpButton) {

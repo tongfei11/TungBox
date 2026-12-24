@@ -115,6 +115,11 @@ extension MainWindowController {
         lanItem.state = isLANProxyEnabled ? .on : .off
         menu.addItem(lanItem)
 
+        let gatewayItem = NSMenuItem(title: "局域网网关", action: #selector(toggleLANGatewayFromTray), keyEquivalent: "")
+        gatewayItem.target = self
+        gatewayItem.state = isLANGatewayEnabled ? .on : .off
+        menu.addItem(gatewayItem)
+
         menu.addItem(.separator())
 
         let modeMenu = NSMenu()
@@ -412,6 +417,10 @@ extension MainWindowController {
 
     @objc func toggleLANProxyFromTray() {
         setLANSharingMode(isLANProxyEnabled ? .off : .proxy, source: "托盘")
+    }
+
+    @objc func toggleLANGatewayFromTray() {
+        setLANSharingMode(isLANGatewayEnabled ? .off : .gateway, source: "托盘")
     }
 
     @objc func showConsoleFromTray() {

@@ -2,6 +2,16 @@ import Darwin
 import Foundation
 import SystemConfiguration
 
+struct LANPortConflict: Equatable, Sendable {
+    let processName: String
+    let pid: Int
+    let address: String
+
+    var summary: String {
+        "\(processName) (PID \(pid)) 正占用 \(address)"
+    }
+}
+
 struct LANInterfaceAddress: Equatable, Sendable {
     let interface: String
     let displayName: String
@@ -227,6 +237,33 @@ enum LANNetworkInfo {
         let host = decodeNullTerminatedUTF8(hostBuffer).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty, host != ip else { return nil }
         return host
+    }
+
+    /// Checks whether a non-TungBox process is currently bound to UDP/TCP port 53.
+    static func detectPort53Conflict() -> LANPortConflict? {
+        let output = TunServiceManager.runProcessAndGetOutput("/usr/sbin/lsof", args: ["-nP", "-i", ":53"], timeout: 2.0)
+        return parsePort53Conflict(lsofOutput: output)
+    }
+
+    static func parsePort53Conflict(lsofOutput: String) -> LANPortConflict? {
+        for rawLine in lsofOutput.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty, !line.hasPrefix("COMMAND") else { continue }
+            let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            guard fields.count >= 9 else { continue }
+            let command = fields[0]
+            guard let pid = Int(fields[1]) else { continue }
+            // Ignore TungBox's own sing-box process.
+            if command.lowercased().contains("sing-box") { continue }
+            let nameField = fields[8...].joined(separator: " ")
+            // Match listening TCP or bound UDP sockets on :53 (ignore outbound client connections like ->8.8.8.8:53).
+            if nameField.contains("->") { continue }
+            let isPort53 = nameField.contains(":53 ") || nameField.hasSuffix(":53") || nameField.contains(":53(")
+            guard isPort53 else { continue }
+            let addr = fields[8]
+            return LANPortConflict(processName: command, pid: pid, address: addr)
+        }
+        return nil
     }
 
     private static func decodeNullTerminatedUTF8(_ buffer: [CChar]) -> String {
