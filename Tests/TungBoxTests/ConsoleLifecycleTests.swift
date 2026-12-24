@@ -58,6 +58,23 @@ final class ConsoleLifecycleTests: XCTestCase {
     }
 
     @MainActor
+    func testPageViewportUsesNonzeroDimensionsUntilFirstLayout() {
+        let viewport = PageViewport()
+        let page = NSView()
+        viewport.install(page)
+        let dimensions = page.constraints.filter {
+            $0.firstItem === page && ($0.firstAttribute == .width || $0.firstAttribute == .height)
+        }
+        XCTAssertEqual(dimensions.count, 2)
+        XCTAssertTrue(dimensions.allSatisfy { $0.constant > 0 })
+        viewport.setFrameSize(NSSize(width: 950, height: 720))
+        viewport.layoutSubtreeIfNeeded()
+        XCTAssertEqual(page.frame.size, viewport.bounds.size)
+        XCTAssertEqual(dimensions.first { $0.firstAttribute == .width }?.constant, 950)
+        XCTAssertEqual(dimensions.first { $0.firstAttribute == .height }?.constant, 720)
+    }
+
+    @MainActor
     func testConsoleTabViewSupportsDeferredPageInstallation() {
         let tabView = ConsoleTabView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
 

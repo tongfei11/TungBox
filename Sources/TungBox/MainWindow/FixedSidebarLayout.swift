@@ -49,8 +49,13 @@ final class PageViewport: NSView {
         subviews.forEach { $0.removeFromSuperview() }
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
-        let widthConstraint = content.widthAnchor.constraint(equalToConstant: bounds.width)
-        let heightConstraint = content.heightAnchor.constraint(equalToConstant: bounds.height)
+        // Deferred pages can be mounted before AppKit sizes their viewport.
+        let size = bounds.isEmpty
+            ? NSSize(width: ConsoleLayout.defaultContentSize.width - ConsoleLayout.sidebarWidth - 1,
+                     height: ConsoleLayout.defaultContentSize.height)
+            : bounds.size
+        let widthConstraint = content.widthAnchor.constraint(equalToConstant: size.width)
+        let heightConstraint = content.heightAnchor.constraint(equalToConstant: size.height)
         contentWidth = widthConstraint
         contentHeight = heightConstraint
         NSLayoutConstraint.activate([widthConstraint, heightConstraint])
@@ -58,6 +63,10 @@ final class PageViewport: NSView {
     }
 
     override func layout() {
+        guard !bounds.isEmpty else {
+            super.layout()
+            return
+        }
         contentWidth?.constant = bounds.width
         contentHeight?.constant = bounds.height
         super.layout()

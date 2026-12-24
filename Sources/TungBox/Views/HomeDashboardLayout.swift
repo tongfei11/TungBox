@@ -222,11 +222,15 @@ enum HomeDashboardLayout {
 
         if views.count == 1, let single = views.first {
             contentContainer.addSubview(single)
+            // Fixed-height controls stay centered. Flexible content fills the card.
+            let fillHeight = single.heightAnchor.constraint(equalTo: contentContainer.heightAnchor)
+            fillHeight.priority = NSLayoutConstraint.Priority(999)
             NSLayoutConstraint.activate([
                 single.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
                 single.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-                single.topAnchor.constraint(equalTo: contentContainer.topAnchor),
-                single.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor)
+                single.centerYAnchor.constraint(equalTo: contentContainer.centerYAnchor),
+                single.heightAnchor.constraint(lessThanOrEqualTo: contentContainer.heightAnchor),
+                fillHeight
             ])
         } else {
             let stack = NSStackView(views: views)
