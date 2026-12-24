@@ -160,8 +160,6 @@ extension MainWindowController {
 
         // Card 1: 系统代理
         statusChip.translatesAutoresizingMaskIntoConstraints = false
-        statusChip.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        statusChip.widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true
 
         serviceSwitch.target = self
         serviceSwitch.action = #selector(switchToggled(_:))
@@ -179,8 +177,6 @@ extension MainWindowController {
 
         // Card 2: TUN 模式
         tunStatusChip.translatesAutoresizingMaskIntoConstraints = false
-        tunStatusChip.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        tunStatusChip.widthAnchor.constraint(greaterThanOrEqualToConstant: 76).isActive = true
 
         tunSwitch.target = self
         tunSwitch.action = #selector(tunSwitchToggled(_:))

@@ -476,8 +476,8 @@ final class MD3StatusBadgeView: NSView, MD3Themeable {
             dotView.layer?.backgroundColor = dotColor.cgColor
             textLabel.textColor = MD3.onSuccessContainer
         } else {
-            layer?.backgroundColor = MD3.surfaceContainer.cgColor
-            dotView.layer?.backgroundColor = MD3.outlineVariant.cgColor
+            layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
+            dotView.layer?.backgroundColor = MD3.onSurfaceVariant.withAlphaComponent(0.55).cgColor
             textLabel.textColor = MD3.onSurfaceVariant
         }
     }

@@ -38,26 +38,27 @@ final class MD3StatusChip: NSView, MD3Themeable {
 
     private func setup() {
         wantsLayer = true
-        layer?.cornerRadius = 10
+        layer?.cornerRadius = 12
+        layer?.masksToBounds = true
 
         icon.wantsLayer = true
         icon.translatesAutoresizingMaskIntoConstraints = false
 
-        dotLayer.cornerRadius = 4
-        dotLayer.frame = CGRect(x: 2, y: 2, width: 8, height: 8)
+        dotLayer.cornerRadius = 3
+        dotLayer.frame = CGRect(x: 2, y: 2, width: 6, height: 6)
         icon.layer?.addSublayer(dotLayer)
 
         spinnerLayer.fillColor = NSColor.clear.cgColor
-        spinnerLayer.lineWidth = 2
+        spinnerLayer.lineWidth = 1.8
         spinnerLayer.lineCap = .round
-        spinnerLayer.frame = CGRect(x: 0, y: 0, width: 12, height: 12)
+        spinnerLayer.frame = CGRect(x: 0, y: 0, width: 10, height: 10)
         let arc = CGMutablePath()
-        arc.addArc(center: CGPoint(x: 6, y: 6), radius: 5, startAngle: 0, endAngle: .pi * 1.5, clockwise: false)
+        arc.addArc(center: CGPoint(x: 5, y: 5), radius: 4, startAngle: 0, endAngle: .pi * 1.5, clockwise: false)
         spinnerLayer.path = arc
         spinnerLayer.isHidden = true
         icon.layer?.addSublayer(spinnerLayer)
 
-        label.font = .systemFont(ofSize: 12, weight: .bold)
+        label.font = .systemFont(ofSize: 11.5, weight: .semibold)
         label.translatesAutoresizingMaskIntoConstraints = false
         // The chip sizes to its content (an internal stack), so the label is never
         // compressed/truncated — "启动中" / "关闭中" always show in full.
@@ -72,36 +73,41 @@ final class MD3StatusChip: NSView, MD3Themeable {
         addSubview(stack)
 
         NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: 12),
-            icon.heightAnchor.constraint(equalToConstant: 12),
+            heightAnchor.constraint(equalToConstant: 24),
+            icon.widthAnchor.constraint(equalToConstant: 10),
+            icon.heightAnchor.constraint(equalToConstant: 10),
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
 
         updateStatus()
     }
 
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = bounds.height / 2
+    }
+
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
         super.updateLayer()
+        layer?.cornerRadius = bounds.height / 2
+        layer?.borderWidth = 0
         switch status {
         case .active:
             layer?.backgroundColor = MD3.successContainer.cgColor
-            layer?.borderWidth = 0
             label.textColor = MD3.onSuccessContainer
-            dotLayer.backgroundColor = MD3.success.cgColor
+            let dotColor = MD3.isDark ? MD3.success : NSColor(srgbRed: 0.02, green: 0.50, blue: 0.21, alpha: 1.0)
+            dotLayer.backgroundColor = dotColor.cgColor
         case .transitioning:
-            layer?.backgroundColor = MD3.secondaryContainer.cgColor
-            layer?.borderWidth = 0
-            label.textColor = MD3.onSecondaryContainer
-            spinnerLayer.strokeColor = MD3.onSecondaryContainer.cgColor
+            layer?.backgroundColor = MD3.warningContainer.cgColor
+            label.textColor = MD3.onWarningContainer
+            spinnerLayer.strokeColor = MD3.warning.cgColor
         case .inactive:
             layer?.backgroundColor = MD3.surfaceContainerHigh.cgColor
-            layer?.borderWidth = 1
-            layer?.borderColor = MD3.outlineVariant.withAlphaComponent(0.75).cgColor
             label.textColor = MD3.onSurfaceVariant
-            dotLayer.backgroundColor = MD3.onSurfaceVariant.cgColor
+            dotLayer.backgroundColor = MD3.onSurfaceVariant.withAlphaComponent(0.55).cgColor
         }
     }
 
@@ -128,8 +134,8 @@ final class MD3StatusChip: NSView, MD3Themeable {
         } else if status == .active {
             let pulse = CABasicAnimation(keyPath: "opacity")
             pulse.fromValue = 1.0
-            pulse.toValue = 0.3
-            pulse.duration = 0.8
+            pulse.toValue = 0.55
+            pulse.duration = 1.0
             pulse.autoreverses = true
             pulse.repeatCount = .infinity
             dotLayer.add(pulse, forKey: "pulse")
