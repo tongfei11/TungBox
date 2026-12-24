@@ -98,6 +98,7 @@ final class LANDeviceTracker {
     private var uploadSpeedByIP: [String: Int] = [:]
     private var downloadSpeedByIP: [String: Int] = [:]
     private var previousConnBytes: [String: (ip: String, upload: Int, download: Int)] = [:]
+    private var forcedOfflineCutoff: [LANDeviceAccessType: Date] = [:]
     private var lastSampleAt: Date?
     private let onlineGraceInterval: TimeInterval
 
@@ -371,6 +372,22 @@ final class LANDeviceTracker {
         return changed
     }
 
+    func markDevicesOffline(accessType: LANDeviceAccessType? = nil, now: Date = Date()) {
+        let targets: [LANDeviceAccessType] = accessType.map { [$0] } ?? [.proxy, .gateway]
+        for type in targets {
+            forcedOfflineCutoff[type] = now
+        }
+        for (ip, record) in recordsByIP where targets.contains(record.lastAccessType) {
+            activeConnectionsByIP.removeValue(forKey: ip)
+            uploadSpeedByIP.removeValue(forKey: ip)
+            downloadSpeedByIP.removeValue(forKey: ip)
+        }
+        previousConnBytes = previousConnBytes.filter { _, value in
+            guard let record = recordsByIP[value.ip] else { return false }
+            return !targets.contains(record.lastAccessType)
+        }
+    }
+
     func resetTransientState() {
         activeConnectionsByIP.removeAll()
         uploadSpeedByIP.removeAll()
@@ -385,7 +402,10 @@ final class LANDeviceTracker {
 
         for record in recordsByIP.values {
             let activeCount = activeConnectionsByIP[record.ip] ?? 0
-            let isOnline = activeCount > 0 || now.timeIntervalSince(record.lastSeenAt) <= onlineGraceInterval
+            let cutoff = forcedOfflineCutoff[record.lastAccessType]
+            let withinGrace = now.timeIntervalSince(record.lastSeenAt) <= onlineGraceInterval
+                && (cutoff == nil || record.lastSeenAt > cutoff!)
+            let isOnline = activeCount > 0 || withinGrace
             let resolvedIcon = (record.hasCustomIcon == true) ? record.icon : (record.detectedIcon ?? record.icon)
             let snapshot = LANDeviceSnapshot(
                 ip: record.ip,

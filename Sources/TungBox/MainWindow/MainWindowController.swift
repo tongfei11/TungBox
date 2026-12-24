@@ -194,6 +194,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     let lanKeepAwakeManager = LANKeepAwakeManager()
     var lanSelectedItem: LANPageSelection = .proxy
     var lanRenderedSelection: LANPageSelection?
+    var lanMasterRenderSignature: String = ""
     var lanAddresses: [LANInterfaceAddress] = []
     var lanSelectedIP: String?
     var lanPort53Conflict: LANPortConflict?
@@ -211,6 +212,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
     weak var lanProxyStatusChip: MD3StatusChip?
     weak var lanGatewaySwitch: MD3Switch?
     weak var lanGatewayStatusChip: MD3StatusChip?
+    weak var lanGatewayDNSStatusLabel: NSTextField?
     weak var lanKeepAwakeCheckbox: MD3Checkbox?
     weak var lanPortField: MD3TextField?
     weak var lanAuthCheckbox: MD3Checkbox?
@@ -597,12 +599,14 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
         lanMasterListStack = nil
         lanDetailContainer = nil
         lanRenderedSelection = nil
+        lanMasterRenderSignature = ""
         lanBonjourDiscovery?.stop()
         lanBonjourDiscovery = nil
         lanProxySwitch = nil
         lanProxyStatusChip = nil
         lanGatewaySwitch = nil
         lanGatewayStatusChip = nil
+        lanGatewayDNSStatusLabel = nil
         lanKeepAwakeCheckbox = nil
         lanPortField = nil
         lanAuthCheckbox = nil

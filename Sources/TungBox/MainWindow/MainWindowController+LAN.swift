@@ -249,19 +249,25 @@ private final class LANMasterRowView: NSView, MD3Themeable {
         applyColors()
     }
 
-    private func applyColors() {
+    private func applyColors(animated: Bool = false) {
+        let targetBg: CGColor
         if isSelectedRow {
-            layer?.backgroundColor = MD3.primaryContainer.cgColor
+            targetBg = MD3.primaryContainer.cgColor
             iconView.contentTintColor = MD3.onPrimaryContainer
             titleLabel.textColor = MD3.onPrimaryContainer
             subtitleLabel.textColor = MD3.onPrimaryContainer.withAlphaComponent(0.75)
             badgeLabel.textColor = MD3.onPrimaryContainer
         } else {
-            layer?.backgroundColor = isHovered ? MD3.surfaceContainerHigh.cgColor : NSColor.clear.cgColor
+            targetBg = (isHovered ? MD3.surfaceContainerHigh : NSColor.clear).cgColor
             iconView.contentTintColor = isMutedIcon ? MD3.onSurfaceVariant.withAlphaComponent(0.6) : MD3.primary
             titleLabel.textColor = isMutedIcon ? MD3.onSurfaceVariant : MD3.onSurface
             subtitleLabel.textColor = MD3.onSurfaceVariant
             badgeLabel.textColor = MD3.onSurfaceVariant
+        }
+        if animated {
+            MD3Motion.animateBackgroundColor(layer, to: targetBg, duration: 0.14)
+        } else {
+            layer?.backgroundColor = targetBg
         }
         if let active = isActiveDot {
             dotView.layer?.backgroundColor = (active ? MD3.success : MD3.outlineVariant).cgColor
@@ -280,18 +286,38 @@ private final class LANMasterRowView: NSView, MD3Themeable {
         trackingArea = area
     }
 
+    override func resetCursorRects() {
+        guard !isBlockedByMD3Dialog else { return }
+        addCursorRect(bounds, cursor: .pointingHand)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, !isBlockedByMD3Dialog,
+              bounds.contains(convert(point, from: superview)) else { return nil }
+        return self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        !isBlockedByMD3Dialog
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
     override func mouseEntered(with event: NSEvent) {
         guard !isBlockedByMD3Dialog else { return }
         isHovered = true
+        applyColors(animated: true)
     }
 
     override func mouseExited(with event: NSEvent) {
         isHovered = false
+        applyColors(animated: true)
     }
 
-    override func mouseUp(with event: NSEvent) {
+    override func mouseDown(with event: NSEvent) {
         guard !isBlockedByMD3Dialog,
               bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        // Fire immediately on mouseDown so periodic list updates can never swallow a click.
         onClick?()
     }
 }
@@ -409,8 +435,9 @@ extension MainWindowController {
 
     func refreshLANPage(forceRebuildDetail: Bool = false) {
         guard loadedTabIndices.contains(ConsolePage.lan.rawValue) else { return }
-        rebuildLANMasterList()
+        rebuildLANMasterListIfNeeded()
         let selectionChanged = (lanRenderedSelection != lanSelectedItem)
+        let shouldAnimateTransition = selectionChanged && lanRenderedSelection != nil
         let shouldRebuildDetail: Bool
         if forceRebuildDetail || selectionChanged {
             shouldRebuildDetail = true
@@ -421,7 +448,7 @@ extension MainWindowController {
         }
 
         if shouldRebuildDetail {
-            rebuildLANDetail()
+            rebuildLANDetail(animated: shouldAnimateTransition)
         } else {
             syncLANModeStatusControls()
         }
@@ -443,6 +470,18 @@ extension MainWindowController {
             let targetStatus: MD3StatusChip.Status = isLANGatewayEnabled ? .active : .inactive
             if let chip = lanGatewayStatusChip, chip.status != targetStatus {
                 chip.status = targetStatus
+            }
+            if let dnsLabel = lanGatewayDNSStatusLabel {
+                if let conflict = lanPort53Conflict {
+                    dnsLabel.stringValue = "端口冲突：\(conflict.processName) (PID \(conflict.pid))"
+                    dnsLabel.textColor = MD3.primary
+                } else if isLANGatewayEnabled {
+                    dnsLabel.stringValue = "运行中 (0.0.0.0:53)"
+                    dnsLabel.textColor = MD3.success
+                } else {
+                    dnsLabel.stringValue = "53 端口可用"
+                    dnsLabel.textColor = MD3.onSurfaceVariant
+                }
             }
         }
     }
@@ -639,6 +678,11 @@ extension MainWindowController {
 
         lanSharingMode = targetMode
         LANSharingConfig.mode = targetMode
+        if previousMode == .proxy {
+            lanDeviceTracker.markDevicesOffline(accessType: .proxy)
+        } else if previousMode == .gateway {
+            lanDeviceTracker.markDevicesOffline(accessType: .gateway)
+        }
         TunServiceManager.setGatewayRequested(targetMode == .gateway, store: store)
         syncLANKeepAwakeState()
         refreshTrayIcon()
@@ -692,12 +736,8 @@ extension MainWindowController {
 
     // MARK: - Master Column
 
-    private func rebuildLANMasterList() {
+    private func rebuildLANMasterListIfNeeded() {
         guard let stack = lanMasterListStack else { return }
-        stack.arrangedSubviews.forEach { view in
-            stack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
 
         let settings = LANSharingConfig.snapshot()
         let grouped = lanDeviceTracker.snapshots()
@@ -707,6 +747,21 @@ extension MainWindowController {
            !grouped.online.contains(where: { $0.ip == ip }),
            !grouped.offline.contains(where: { $0.ip == ip }) {
             lanSelectedItem = .proxy
+        }
+
+        let onlineSig = grouped.online.map {
+            "\($0.ip)|\($0.displayName)|\($0.icon.rawValue)|\($0.activeConnections)|\($0.accessType.rawValue)"
+        }.joined(separator: ";")
+        let offlineSig = grouped.offline.map {
+            "\($0.ip)|\($0.displayName)|\($0.icon.rawValue)|\(formatRelativeLANTime($0.lastSeenAt))"
+        }.joined(separator: ";")
+        let signature = "\(lanSharingMode.rawValue)|\(settings.proxyPort)|\(lanSelectedItem)|\(onlineSig)|\(offlineSig)"
+        guard signature != lanMasterRenderSignature || stack.arrangedSubviews.isEmpty else { return }
+        lanMasterRenderSignature = signature
+
+        stack.arrangedSubviews.forEach { view in
+            stack.removeArrangedSubview(view)
+            view.removeFromSuperview()
         }
 
         addMasterSectionHeader("共享模式", to: stack)
@@ -872,7 +927,7 @@ extension MainWindowController {
 
     // MARK: - Detail Column
 
-    private func rebuildLANDetail() {
+    private func rebuildLANDetail(animated: Bool = false) {
         guard let container = lanDetailContainer else { return }
         lanRenderedSelection = lanSelectedItem
         container.subviews.forEach { $0.removeFromSuperview() }
@@ -881,6 +936,7 @@ extension MainWindowController {
         contentStack.orientation = .vertical
         contentStack.alignment = .leading
         contentStack.spacing = 16
+        contentStack.wantsLayer = true
         contentStack.translatesAutoresizingMaskIntoConstraints = false
 
         switch lanSelectedItem {
@@ -903,6 +959,22 @@ extension MainWindowController {
             contentStack.topAnchor.constraint(equalTo: container.topAnchor),
             contentStack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -8)
         ])
+
+        if animated, let layer = contentStack.layer {
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.0
+            fade.toValue = 1.0
+
+            let slide = CABasicAnimation(keyPath: "transform.translation.y")
+            slide.fromValue = 10.0
+            slide.toValue = 0.0
+
+            let group = CAAnimationGroup()
+            group.animations = [fade, slide]
+            group.duration = 0.22
+            group.timingFunction = MD3Motion.emphasizedDecelerate
+            layer.add(group, forKey: "lanDetailEnter")
+        }
     }
 
     private func buildLANProxyDetail(in stack: NSStackView) {
@@ -1299,6 +1371,7 @@ extension MainWindowController {
             dnsTone = isLANGatewayEnabled ? .success : .secondary
         }
         let dnsStatusLabel = LANThemedLabel(dnsStatusText, size: 12.5, weight: .medium, tone: dnsTone)
+        self.lanGatewayDNSStatusLabel = dnsStatusLabel
         let dnsRow = makeLANRow(
             icon: "server.rack",
             title: "DNS 接管服务 (:53)",
